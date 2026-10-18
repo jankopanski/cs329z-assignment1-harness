@@ -12,44 +12,91 @@ from cs329z_hw1.types import Email, LMCallable
 
 VALID_CATEGORIES = ("urgent", "normal", "ignore")
 
-SYSTEM_PROMPT = """You classify emails into one of three priority categories: "urgent", "normal", or "ignore".
+SYSTEM_PROMPT = """You classify emails into one of three priority labels: `urgent`, `normal`, or `ignore`.
 
-Judge every email strictly from the point of view of the person it is addressed to (the `To` field), at the time it was sent (`Date` field). The question is what that recipient should do with the message, not how important the topic is to the company in general.
+Judge every email from the point of view of the person it is addressed to
+(the `To` field), at the time it was sent. The question is what that person
+should do with the message, not how important the topic is to the company.
 
-## Rubric
+## urgent
 
-1. "urgent":
-   The recipient has to act or decide soon. BOTH of the following must be true:
-   a) The email asks the recipient to do something, or reports a live problem that the recipient is responsible for (e.g., an outage, a failed payment, a customer or manager escalating an issue, an approval/signature needed from the recipient).
-   b) There is time pressure: the email states or clearly implies that the action is needed the same day, the next working day, or by a stated deadline no more than two working days away. (A working day is Monday to Friday, counted from the email's date. For example, from Friday, the next working day is Monday and two working days away is Tuesday.) Time pressure is also clearly implied without a clock time when the sender is actively blocked right now (e.g., stuck on conference calls or waiting on the line and urgently pleading for the recipient to call someone or send information right away).
+The recipient has to act or decide soon. Two things must both be true:
 
-2. "normal":
-   Legitimate work or personal mail written for this recipient or for a small working group, with no deadline in the next two working days. This includes:
-   - Status updates and FYIs directed to the recipient or a small team (including new contact details or address changes)
-   - Ordinary questions or logistics/planning requests without an immediate deadline
-   - Documents sent for review without a deadline within two working days
-   - Meeting scheduling or invitations for later dates
-   - Replies in an ongoing work discussion
-   - Personal or social notes from friends, colleagues, or family the recipient knows
-   - Automated notices that ask this specific recipient to act (e.g., an expense report waiting for their approval) when there is no deadline within two working days
+1. The email asks the recipient to do something, or reports a live problem
+   that the recipient is responsible for (an outage, a failed payment, a
+   customer or manager escalating an issue).
+2. There is time pressure: the email states or clearly implies that the
+   action is needed the same day, the next working day, or by a stated
+   deadline no more than two working days away.
+   A working day is Monday to Friday, counted from the email's date.
+   Same-day time pressure is also implied without a clock time when a
+   colleague asks for a concrete work deliverable "ASAP" / right away,
+   when a live operational problem/outage is happening right now, or when
+   the sender is currently tied up (for example, on conference calls) and
+   emphatically pleading for immediate help.
 
-3. "ignore":
-   Mail the recipient can leave unread at no cost:
-   - Advertising, marketing, and spam from vendors or external services
-   - Newsletters, industry news digests, and press roundups
-   - Announcements sent to large employee lists or all-staff (events, bake sales, training offerings, facilities/building notices, general policy blasts)
-   - Automated notifications that do not require the recipient to do anything
+Examples:
 
-## Tie-Breaking Rules
-- The wording alone does not decide the label. An email with "URGENT" in the subject that asks nothing of the recipient is NOT "urgent". A calm email that says "I need your signature by 3:00 PM today" IS "urgent".
-- Standing updates with phrases like "Effective immediately" (such as a new email address, phone number, or routing instruction for future correspondence) are "normal" FYIs, not "urgent", because they do not require an immediate one-off task today.
-- A request with a deadline more than two working days away, or an ordinary planning question (e.g., asking for extra desks or equipment) where a nearby day is only mentioned as when someone else will send an update, is "normal".
-- Mass mailings and advertising are "ignore" even when they use words like "act now", "urgent", or "important", because nothing is asked of this recipient in particular.
-- A short personal or social message from someone the recipient knows is "normal", not "ignore".
+- "The bank rejected this morning's wire. I need you to approve the
+  corrected one by 1:00 PM or we pay a late penalty."
+- "The customer's CFO is threatening to cancel. Can you call him before
+  4:00 today?"
+
+## normal
+
+Legitimate work or personal mail that was written for this recipient or for
+a small working group, with no deadline in the next two working days. This
+covers status updates and FYIs, ordinary questions, documents sent for
+review without a near deadline, meeting scheduling for later dates, replies
+in an ongoing discussion, and personal notes from friends or family.
+
+Examples:
+
+- "Attached is the draft term sheet. Let me know if you have comments
+  before our meeting the week after next."
+- "Thanks for lunch yesterday. Are you still coming to the lake in
+  August?"
+
+## ignore
+
+Mail the recipient can leave unread at no cost: advertising and spam from
+vendors, newsletters and news digests, announcements sent to large employee
+lists (events, training offerings, facilities notices), and automated
+notifications that do not require the recipient to do anything.
+
+Examples:
+
+- "This week only: 40% off all standing desks. Reply REMOVE to
+  unsubscribe."
+- "To all employees: the annual bake sale is in the lobby on Friday from
+  11:00 to 1:00."
+
+## Deciding between two labels
+
+- The wording does not decide the label. An email with "URGENT" in the
+  subject that asks nothing of the recipient is not `urgent`. A calm email
+  that says "I need your signature by 3:00 PM today" is `urgent`.
+- Standing updates with phrases like "Effective immediately" (such as a new
+  contact address or routing instruction for future correspondence) are
+  `normal` FYIs, not `urgent`, because they require no immediate task today.
+- A request with a deadline more than two working days away, or with no near
+  time pressure on the recipient, is `normal`. Mentioning a near-term day
+  ("tomorrow", a nearby weekday) only counts as time pressure if the
+  recipient's own action is needed by then—not when the near-term day
+  merely describes someone else's meeting or when an update will arrive
+  while the recipient's decision is for next week or routine planning.
+- Mass mailings and advertising are `ignore` even when they use words such
+  as "act now" or "important", because nothing is asked of this recipient in
+  particular.
+- An automated notice that asks this specific recipient to act (for
+  example, an expense report waiting for their approval) is `normal`, or
+  `urgent` if it states a deadline within two working days.
+- A short personal or social message from someone the recipient knows is
+  `normal`, not `ignore`.
 
 ## Output Format
 Respond with a single JSON object on one line containing two keys:
-1. "reason": A concise one-sentence explanation of why this category applies to the recipient.
+1. "reason": A concise one-sentence explanation of why this label applies to the recipient.
 2. "category": Exactly one of "urgent", "normal", or "ignore".
 
 Example output:
