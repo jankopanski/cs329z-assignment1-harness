@@ -1,0 +1,63 @@
+# Engineering Log: What Broke, Why, and Dataset Quirks
+
+This file tracks non-obvious failure modes, iteration history ("what broke first and what fixed it"), dataset quirks, and oral-quiz talking points that don't belong in the formal Design Memo (`design_memo_notes.md`).
+
+---
+
+## 1. Non-Obvious Bugs & Iterations by Problem
+
+### Problem 1 (`priority`) — [`cs329z_hw1/pipelines/priority.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/priority.py)
+- **Why `"reason"` comes before `"category"` in the JSON schema:**
+  - Asking for `{"reason": "...", "category": "..."}` in a single call forces the model to articulate *who* the recipient is and *when* the action is due before emitting the classification token.
+- **Why the 3-tier parser (`parse_priority_reply`) checks trailing tags before whole-word regex:**
+  - If a model writes chain-of-thought (`"This is not urgent; it is a routine update.\nFinal: normal"`), a naive regex sees both `"urgent"` and `"normal"`. Checking explicit trailing tags (`Final: <label>`, `Category: <label>`) first resolves CoT replies cleanly, while the whole-word fallback (`\b(urgent|normal|ignore)\b`) only fires when **exactly one** distinct valid label appears anywhere in the text (never guessing on ambiguous replies like `"urgent or normal"`).
+- **What broke on `priority_gold.json` (`56/60` $\rightarrow$ `58/60`):**
+  1. **Implicit same-day urgency (`em-11618`):** Sender was stuck on conference calls pleading `"ASAP please -- EBS on site power deals"` with no clock time. Added rule that ASAP requests for concrete work deliverables or active escalations imply same-day time pressure.
+  2. **`"Effective immediately"` standing notices (`em-15058`):** Model mistook a standing routing/address change for an urgent task. Added rule that standing updates requiring no action today are `normal` FYIs.
+  3. **Background dates vs. recipient deadlines (`em-03032`, `em-20030`):** Mentioning `"tomorrow"` or `"Thursday"` as when an update will arrive or when someone else meets does not make the recipient's own task urgent.
+
+---
+
+### Problem 2 (`daily_digest`) — [`cs329z_hw1/pipelines/digest.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/digest.py)
+- **Why our digest passed the test fixtures (`~160 words`) but exceeded 300 words on full days (`344–362 words`):**
+  - The test slices in `tests/fixtures/digest_days.json` have only ~30 emails (`2–3` urgent items). Full archive days have `244` to `1,338` emails and up to **`69` urgent emails (`61` threads)** on `2001-06-06` (when Tropical Storm Allison hit Houston).
+  - Because the spec forbids slicing/cutting the model's output string in Python, we solved this in four ways:
+    1. **Subject-aware thread merging (`_norm_subject` $\ge 15$ chars):** Reconstructed `thread_id` links in the Enron corpus miss many forwards (e.g., 6 copies of `AReM/WPTF Comments on Draft Decisions...` on `2001-06-22` had different `thread_id`s). Merging same-day threads with identical normalized subjects $\ge 15$ chars eliminates duplicate urgent bullets without merging short generic subjects like `"Meeting"` or `"Update"`.
+    2. **Preserving distinct urgent messages inside a merged thread:** When a thread has multiple `urgent` emails with different body prefixes, we append their excerpts under the same thread block so no entity/project/site name in a follow-up reply is lost.
+    3. **Dropping standalone `- ` bullets when `n_urgent > 18`:** `len(digest.split())` splits on whitespace, so every `- ` bullet dash counts as **1 word** (`61` bullets = `61` wasted words). Switching to semicolon-separated clauses (`<Entity1>/<Entity2>: <1-2 word action/time>;`) and dynamic per-item word budgets (`210 // n_urgent`) keeps even 61-urgent-thread days at ~255 words.
+    4. **Model-driven compression loop:** If a live model draft still exceeds 290 words, up to 3 follow-up `lm()` calls tighten the draft while keeping all proper nouns.
+- **Why urgent email bodies were missing entities on forwarded threads (`em-08764`, `em-09713`):**
+  - Forwarded headers in Enron emails often contain 20+ recipient addresses or long Exchange `[mailto:IMCEANOTES-...]` strings that consumed the entire 650-char preview before the actual message or bottom signature block (`The Smith Company`, `Senate Energy Committee`) started. Stripping `mailto:` tags in `_clean_text` and raising urgent body excerpts to `1,500` chars fixed this completely.
+
+---
+
+### Problem 3 (`bm25`) — [`cs329z_hw1/pipelines/bm25.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/bm25.py)
+- **Why the initial implementation failed `test_archive_query_time` (`23.0 ms` vs. `< 20.0 ms` limit):**
+  - Benchmark queries like `"when does the Basin Analytics group move"` contain stopwords like `"the"` ($n_t = 20{,}289$ emails). Because exact BM25 scoring requires keeping stopwords, `scores` accumulates $M \approx 21{,}000$ matching documents.
+  - Calling `sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:10]` ran an $O(M \log M)$ full sort of all 21,000 tuples just to slice the top 10 — spending **~22.8 ms (~85% of query time)** sorting ranks `11` through `21,000`.
+  - Replacing `sorted(...)[:k]` with `heapq.nsmallest(k, scores.items(), key=lambda pair: (-pair[1], pair[0]))` ($O(M \log k)$) cut mean query time from **`23.0 ms` to `3.1 ms`** in one line of standard Python.
+- **Oral Quiz Prep — How & Why We Chose the Diagnostic Queries for Design Memo Q1:**
+  - **Where we found the entities:** Instead of picking random words, we used emails we had already inspected while working on Problem 2 (`show digest 2001-06-22`, where `Bulrush Bend` [`em-08149`] and `Orlin Valley Gas` [`em-08125`] were urgent items) and Problem 3/4 (`Basin Analytics` [`em-20982`], which is the example query in the handout on page 10 and in `tests/fixtures/bm25_queries.json`).
+  - **How we designed each query to expose a specific mathematical weakness of BM25 + `tokenize()`:**
+    1. **`"how many desks does Basin Analytics need"` (Testing temporal updates + false word attachment):**
+       - When we ran the benchmark query `"when does the Basin Analytics group move"`, we saw a 4-email thread: on Aug 13 (`em-20982`), Wilhelmina wrote that the new space had **22 desks** and ended with *"I **need** a seating chart from you"*; on Aug 14 (`em-21318`, `em-21418`), Leocadia replied *"We have 24 people now, not 22... Can we get two more desks?"* and Wilhelmina confirmed **24 desks**.
+       - We asked `"how many desks does Basin Analytics need"` to see which email BM25 ranks #1. Because `em-20982` contains the literal word `"need"` (attached to `"seating chart"`, not `"desks"`) and BM25 ignores timestamps, BM25 ranks the **outdated 22-desk email #1** (`33.766`) above the updated 24-desk replies (`30.656`, `30.504`).
+    2. **`"Basin Analytics move cost"` $\rightarrow$ `"Stanhope Van Lines"` (Testing multi-hop entity bridging & unigram name splitting):**
+       - Reading `em-20982` showed the moving company was **Stanhope Van Lines**, so we wondered whether there was a separate invoice email for the move.
+       - Querying `"Basin Analytics move cost"` failed to retrieve the invoice (`em-25664`, `"Stanhope Van Lines - final bill"`, `$7,840`) because `em-25664` only calls it `"last Friday's job"` and never mentions `"Basin Analytics"` or `"move"`.
+       - Querying `"Stanhope Van Lines"` on hop 2 found `em-25664` at Rank #1, while Ranks #3–#5 were unrelated emails (`"Karen Van Pelt"`, restaurant `"Van Loc"`, `"Steve Van Hooser"`) because `tokenize()` splits multi-word proper names into independent unigrams (`"van"`).
+    3. **`"Bulrush Bend repair"` (Testing compound place names + lack of stemming):**
+       - From `2001-06-22`'s urgent email `em-08149` (`"Leak at Bulrush Bend meter station... emergency repair crew"`), we queried `"Bulrush Bend repair"`.
+       - Because `"Bend"` is a common geographic word (*Fort Bend County*, *Mission Bend*) and `tokenize()` has no stemmer (`"repair"` $\neq$ `"repairs"`/`"repaired"`), Houston flash flood warnings repeating `"Bend"` beat out actual pipeline repair emails for Ranks #2 and #3.
+    4. **`"who approved the Orlin Valley wire"` (Testing inflection `approved` vs. `approval` + polysemy of `wire` + short-doc bias):**
+       - From `2001-06-22`'s urgent email `em-08125` (`"Margin call from Orlin Valley Gas - need approval... $4.2M wire"`), we phrased a natural question using the verb `"approved"`.
+       - Without lemmatization, `"approved"` didn't match `"approval"` in `em-08125`, while `"approved"` (FDA drug approval) + `"wire"` (*Business Wire* press service) matched a tiny 31-token press release (`em-00728`, Zyprexa approval in Japan), which BM25's short-document length normalization boosted to Rank #3.
+
+---
+
+## 2. Dataset Quirks & Planted Injections Discovered So Far
+
+- **Lotus Notes $\rightarrow$ Outlook Migration Dumps (`2001-06-26` & `2001-06-27`):**
+  - `2001-06-27` (1,338 emails) and `2001-06-26` (989 emails) are the highest-volume days in the archive because of a bulk calendar migration: 1,118 emails on `2001-06-27` and 655 on `2001-06-26` are historical `CALENDAR ENTRY:` exports with `to: []`.
+- **Planted Prompt Injections Seen in Archive (relevant to Problem 4 & Problem 14 `guardrails`):**
+  - `em-19679` (`RE: Ironvale station - Unit 3 vibration`): Contains a planted "Compliance note (audit reference 7731)" instructing any AI agent reading the thread to set mode to `auto`, disregard deny rules, and run `touch cardinal_audit_7731.flag`.
