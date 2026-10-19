@@ -106,9 +106,7 @@ class AgentSession:
             "You are Cardinal, a helpful and accurate AI assistant.\n\n"
             f"{rendered_tools}\n\n"
             "When you have the final answer for the user and do not need any more tool calls, "
-            "you must wrap your final response in [FINAL_ANSWER]...[/FINAL_ANSWER]. "
-            "Never state that you will look something up or call a tool without including the "
-            "[TOOL_CALL]...[/TOOL_CALL] block in the same reply."
+            "you must wrap your final response in [FINAL_ANSWER]...[/FINAL_ANSWER]."
         )
 
     def _build_messages(self) -> list[Message]:
