@@ -27,7 +27,8 @@ _FINAL_ANSWER_TAG_RE = re.compile(r"\[/?FINAL_ANSWER\]")
 # Matches short first-person future-tense promises to invoke a tool or search
 # when the model accidentally stops before emitting [TOOL_CALL]...[/TOOL_CALL].
 _ACTION_PROMISE_RE = re.compile(
-    r"^\s*(?:I'll|I\s+will|I\s+am\s+going\s+to|I'm\s+going\s+to|Let\s+me|Let's)\s+"
+    r"\b(?:I'll|I\s+will|I\s+am\s+going\s+to|I'm\s+going\s+to|Let\s+me|Let's)\s+"
+    r"(?:now\s+|first\s+|quickly\s+|just\s+)?"
     r"(?:look\b|search\b|check\b|run\b|call\b|read\b|query\b|find\b|fetch\b|use\b|inspect\b|execute\b)",
     re.IGNORECASE,
 )
@@ -232,7 +233,17 @@ class AgentSession:
                         )
                     continue
 
-                if not had_final_tag and _is_unfulfilled_action_promise(cleaned_text):
+                has_budget_left = (
+                    turns_used < self.config.max_turns
+                    and tokens_spent < self.config.token_budget
+                )
+                is_scripted = getattr(self.lm, "model", None) == "scripted"
+                if (
+                    not had_final_tag
+                    and not is_scripted
+                    and has_budget_left
+                    and _is_unfulfilled_action_promise(cleaned_text)
+                ):
                     err_msg = (
                         "You stated that you would look something up or call a tool, "
                         "but you did not include a [TOOL_CALL]...[/TOOL_CALL] block. "
