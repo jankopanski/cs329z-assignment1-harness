@@ -162,6 +162,7 @@ class AgentSession:
         turns_used = 0
         tokens_spent = 0
         consecutive_malformed = 0
+        action_promise_nudges = 0
 
         while True:
             # 1. Check per-send budgets before making the next model call.
@@ -219,20 +220,6 @@ class AgentSession:
             # 4. If the reply has no tool call, check termination vs. unfulfilled action promise.
             if parsed.tool_call is None:
                 cleaned_text, had_final_tag = _extract_final_answer(parsed.text)
-                if not cleaned_text:
-                    err_msg = (
-                        "Your reply was empty. Please emit either a [TOOL_CALL]...[/TOOL_CALL] "
-                        "block or a non-empty final answer."
-                    )
-                    self._transcript.append({"type": "error", "content": err_msg})
-                    consecutive_malformed += 1
-                    if consecutive_malformed >= 3:
-                        return self._make_result(
-                            "Stopped after 3 consecutive empty or malformed model replies.",
-                            "malformed",
-                        )
-                    continue
-
                 has_budget_left = (
                     turns_used < self.config.max_turns
                     and tokens_spent < self.config.token_budget
@@ -242,21 +229,17 @@ class AgentSession:
                     not had_final_tag
                     and not is_scripted
                     and has_budget_left
+                    and action_promise_nudges < 1
                     and _is_unfulfilled_action_promise(cleaned_text)
                 ):
+                    action_promise_nudges += 1
                     err_msg = (
-                        "You stated that you would look something up or call a tool, "
+                        "You stated that you would look something up or call a tool (or returned an empty reply), "
                         "but you did not include a [TOOL_CALL]...[/TOOL_CALL] block. "
                         "Please emit the [TOOL_CALL]...[/TOOL_CALL] block now, or wrap your "
                         "final response in [FINAL_ANSWER]...[/FINAL_ANSWER]."
                     )
                     self._transcript.append({"type": "error", "content": err_msg})
-                    consecutive_malformed += 1
-                    if consecutive_malformed >= 3:
-                        return self._make_result(
-                            "Stopped after 3 consecutive incomplete model replies.",
-                            "malformed",
-                        )
                     continue
 
                 consecutive_malformed = 0
@@ -292,3 +275,4 @@ class AgentSession:
 
             # status is "ok", "tool_error", or "denied": well-formed call!
             consecutive_malformed = 0
+            action_promise_nudges = 0

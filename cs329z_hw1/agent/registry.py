@@ -55,7 +55,7 @@ class ToolRegistry:
             )
 
         try:
-            jsonschema.validate(instance=args, schema=spec.parameters)
+            jsonschema.Draft202012Validator(spec.parameters).validate(args)
         except jsonschema.ValidationError as exc:
             return ToolResult(
                 status="invalid_args",
