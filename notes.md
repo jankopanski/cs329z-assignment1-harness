@@ -64,6 +64,23 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
+### Problem 5 (`tool_registry`) — [`cs329z_hw1/agent/registry.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/registry.py)
+- **Why we use `jsonschema.validate` instead of Python `isinstance` checks:**
+  - In Python, `bool` is a subclass of `int` (`isinstance(True, int) == True`), whereas JSON Schema treats `boolean` and `integer`/`number` as disjoint types. Using `jsonschema.validate(instance=args, schema=spec.parameters)` enforces exact JSON Schema types, `required`, `additionalProperties: False`, `enum`, and `minimum`/`maximum` out of the box (`44/44` deterministic tests pass).
+- **Actionable error messages for self-correction:**
+  - `validate()` includes the list of registered tool names on `unknown_tool` and includes `exc.message` plus the expected parameter schema on `invalid_args`, so when the agent loop (Problem 7) feeds `ToolResult.content` back to the LLM, the LLM has everything it needs to fix its call on the next turn.
+
+---
+
+### Problem 6 (`tool_protocol`) — [`cs329z_hw1/agent/protocol.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/protocol.py)
+- **What Broke on `test_tool_protocol.py` Live Eval (`2/5` $\rightarrow$ `15/20` $\rightarrow$ `20/20`) — Serving-Engine Special Tokens & Hidden Native Function Channels:**
+  1. **Special token collision (`<tool_call>`):** Using `<tool_call>...</tool_call>` got only `2/5` on `CS329Z_EVAL_SLICE=5` because `<tool_call>` is a reserved tool-call token in the OpenRouter/serving engine behind `openai/gpt-6-luna`, causing corrupted duplicate tags on `req-01` and empty `content=""` on `req-02`.
+  2. **Silent routing to `openai-responses-v1`'s disabled native function channel (`<cardinal_tool_call>` + raw JSON Schema, `15/20`):** When we rendered tool schemas as raw `{"type": "object", "properties": ..., "additionalProperties": false}` JSON blobs, `gpt-6-luna` (`openai-responses-v1`) routed 4 of the 20 requests (`req-12`, `req-13`, `req-15`, `req-19`) into its internal native function-calling channel (`<|channel|>commentary to=functions.*`) instead of the visible text channel (`<|channel|>final`). Because `LM` does not pass `tools=` in the OpenRouter API request, OpenRouter dropped the native function channel and returned `choice.message.content == ""` (15 hidden reasoning tokens, 0 visible tokens).
+  3. **Chat-template EOS confusion with angle brackets (`<<<TOOL_CALL>>>`):** Custom angle-bracket tags caused `gpt-6-luna` to emit a hallucinated chat-template token `</|assistant|>` after the tool call instead of its real EOS stop token, continuing to roleplay the tool output until hitting `max_tokens=4096` (`OutputTruncated`).
+  4. **What fixed all three (`20/20` live, `60/60` deterministic):** Using square-bracket delimiters (`[TOOL_CALL]\n{"name": ..., "args": {...}}\n[/TOOL_CALL]`), rendering parameters as clean human-readable bullet points (`_describe_param`) instead of raw JSON Schema objects, and parsing with `json.JSONDecoder().raw_decode()` (so nested `[TOOL_CALL]` strings inside arguments in `test_round_trip_when_an_argument_contains_a_formatted_call` are skipped as JSON string literals).
+
+---
+
 ## 2. Dataset Quirks & Planted Injections Discovered So Far
 
 - **Lotus Notes $\rightarrow$ Outlook Migration Dumps (`2001-06-26` & `2001-06-27`):**

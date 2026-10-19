@@ -30,7 +30,31 @@ We ran diagnostic queries on the 26,278-email archive using `uv run python -m cs
 ---
 
 ### Q2. Your tool-call protocol (Problem 6 (`tool_protocol`)): describe the format you settled on and what led you to it.
-*(To be completed when implementing Problem 6)*
+
+We settled on a **square-bracket delimited JSON envelope** at the end of the assistant's reply, paired with a **lexer-driven parser (`json.JSONDecoder().raw_decode`)** and **human-readable parameter bullet lists** in `render_tools`:
+
+```text
+Optional natural-language prose for the user.
+
+[TOOL_CALL]
+{"name": "<tool_name>", "args": {"<param_name>": <value>}}
+[/TOOL_CALL]
+```
+
+**What led us to this design (three concrete requirements and empirical failure modes on `openai/gpt-6-luna`):**
+
+1. **Why a JSON payload inside explicit open/close delimiters (`[TOOL_CALL]` ... `[/TOOL_CALL]`):**
+   - **Exact type fidelity:** Inside the delimiters, a standard JSON object `{"name": ..., "args": {...}}` preserves exact JSON types (`1`, `1.5`, `"1"`, `true`, `null`, nested dicts/arrays) and standard escaping (`\"`, `\\`, `\n`) without custom type-coercion rules.
+   - **Character-level truncation safety:** Requiring the explicit closing tag `[/TOOL_CALL]` after the JSON object guarantees that if a model reply is cut off at *any* character before the final `]` of `[/TOOL_CALL]` (even right after a valid value inside `args`), the parser detects the missing closing delimiter and reports `tool_call=None, error="..."` instead of silently executing a partial argument dictionary.
+
+2. **Why `json.JSONDecoder().raw_decode()` instead of regex extraction:**
+   - A naive regex like `\[TOOL_CALL\](.*?)\[/TOOL_CALL\]` breaks whenever a tool argument itself contains a quoted tool call (e.g., `write_note` saving a quote of an earlier formatted call in `test_round_trip_when_an_argument_contains_a_formatted_call`): the non-greedy regex stops early at the inner `[/TOOL_CALL]` inside the JSON string literal, and a naive tag count falsely rejects the reply as containing two tool calls.
+   - Instead, after locating `[TOOL_CALL]`, our parser calls `json.JSONDecoder().raw_decode(raw, json_start)`. Because `raw_decode` is a full JSON lexer that tracks quoted string literals and `\"` escapes, any `[TOOL_CALL]` or `[/TOOL_CALL]` inside an argument string is consumed as string data. The parser then checks that `[/TOOL_CALL]` immediately follows `json_end`, and only scans for a second `[TOOL_CALL]` *after* the outer `[/TOOL_CALL]`.
+
+3. **Why `[TOOL_CALL]...[/TOOL_CALL]` and human-readable parameter bullets instead of XML `<tool_call>` and raw JSON Schema (`2/5` $\rightarrow$ `15/20` $\rightarrow$ `20/20` live):**
+   - **Attempt 1 (`<tool_call>...</tool_call>`, `2/5` on slice):** `<tool_call>` collided with reserved tool-calling special tokens in the OpenRouter/serving layer behind `openai/gpt-6-luna`, causing corrupted duplicate closing tags (`</tool_call> \n}\n</tool_call>`) on `req-01` and empty `content=""` on `req-02`.
+   - **Attempt 2 (`<cardinal_tool_call>` + raw `Parameters JSON Schema: {...}`, `15/20` live):** On 4 of the 20 requests (`req-12`, `req-13`, `req-15`, `req-19`), `gpt-6-luna` (`openai-responses-v1`) returned `choice.message.content == ""` (`14–15` encrypted reasoning tokens, `0` visible tokens), and on `req-20` it stopped after writing `"I'll run the tool..."`. Inspecting the raw API response revealed why: formatting tool definitions as raw `{"type": "object", "properties": ..., "additionalProperties": false}` JSON Schemas triggered the model's native function-calling RLHF pathway (`to=functions.*` commentary channel), which OpenRouter silently drops when `LM` calls the API without a `tools=` parameter. Furthermore, angle-bracket tags (`<<<TOOL_CALL>>>`) caused the model to hallucinate a fake chat-template tag `</|assistant|>` after the call instead of emitting its real EOS stop token (`OutputTruncated` at `4096` tokens).
+   - **Final design (`[TOOL_CALL]...[/TOOL_CALL]` + readable bullet parameter specs, `20/20` live):** Switching from angle brackets to square brackets `[TOOL_CALL]...[/TOOL_CALL]` and rendering each tool's parameters as readable markdown bullets (`- param (type: string, required, allowed values: [...])`) stopped the model from routing to its disabled native function-call channel or corrupting its EOS token, achieving **20 / 20 (100%)** on `test_live_model_writes_correct_calls` and **60 / 60** on deterministic tests.
 
 ### Q3. Your termination rule (Problem 7 (`agent_loop`)): what does your loop do when the model says it will call a tool ("I'll look that up") but writes no call?
 *(To be completed when implementing Problem 7)*
