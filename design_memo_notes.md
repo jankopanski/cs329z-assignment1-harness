@@ -57,7 +57,19 @@ Optional natural-language prose for the user.
    - **Final design (`[TOOL_CALL]...[/TOOL_CALL]` + readable bullet parameter specs, `20/20` live):** Switching from angle brackets to square brackets `[TOOL_CALL]...[/TOOL_CALL]` and rendering each tool's parameters as readable markdown bullets (`- param (type: string, required, allowed values: [...])`) stopped the model from routing to its disabled native function-call channel or corrupting its EOS token, achieving **20 / 20 (100%)** on `test_live_model_writes_correct_calls` and **60 / 60** on deterministic tests.
 
 ### Q3. Your termination rule (Problem 7 (`agent_loop`)): what does your loop do when the model says it will call a tool ("I'll look that up") but writes no call?
-*(To be completed when implementing Problem 7)*
+Our ReAct loop in [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py) uses a **two-layer hybrid termination rule** combining an explicit `[FINAL_ANSWER]...[/FINAL_ANSWER]` completion protocol with an **unfulfilled-action guard** (`_is_unfulfilled_action_promise`):
+
+1. **Explicit `[FINAL_ANSWER]` Completion Marker:**
+   - The system prompt instructs the model that every turn must either emit a `[TOOL_CALL]...[/TOOL_CALL]` block or wrap its final answer to the user in `[FINAL_ANSWER]...[/FINAL_ANSWER]` (and explicitly forbids announcing a lookup without including the `[TOOL_CALL]` block in the same reply).
+   - If `parse_response(reply)` returns `tool_call=None` and `error=None` and the reply contains `[FINAL_ANSWER]`, `_extract_final_answer` strips the `[FINAL_ANSWER]` tags for `AgentResult.text` (preserving the raw reply in the `"assistant"` transcript event) and finishes immediately with `status="done"`.
+
+2. **What happens when the model writes `"I'll look that up"` (or an empty reply) with no `[TOOL_CALL]` and no `[FINAL_ANSWER]`:**
+   - When neither `[TOOL_CALL]` nor `[FINAL_ANSWER]` is present, `_is_unfulfilled_action_promise(cleaned_text)` checks whether the reply is empty (`""`) or a short ($\le 240$ chars) first-person future-tense action announcement (`"I'll look..."`, `"I will search..."`, `"Let me check..."`, or a preamble ending with `:` such as `"I will look up the extension:"`).
+   - Instead of terminating prematurely and returning `"I'll look that up"` to the user as if the task were complete, the loop treats the reply as an **incomplete/malformed turn**:
+     1. It appends an `"error"` event to the transcript:
+        `"You stated that you would look something up or call a tool, but you did not include a [TOOL_CALL]...[/TOOL_CALL] block. Please emit the [TOOL_CALL]...[/TOOL_CALL] block now, or wrap your final response in [FINAL_ANSWER]...[/FINAL_ANSWER]."`
+     2. It increments `consecutive_malformed` (stopping with `status="malformed"` if 3 consecutive turns fail) and continues the loop so the error is fed back to the model in the next call (`[ERROR]...[/ERROR]`), prompting it to emit the actual `[TOOL_CALL]` block.
+   - Conversely, if a tagless reply is a complete, non-empty statement that does *not* match an unfulfilled action promise (such as `ScriptedLM` or `ScriptThenLive` replies in deterministic tests, or a live reply that simply omitted the closing `[FINAL_ANSWER]` tag), the loop accepts it cleanly with `status="done"` without wasting an extra model call.
 
 ### Q4. Your search tool (Problem 9 (`search_docs`)): how do you choose the snippet a search result shows, and the window a read returns?
 *(To be completed when implementing Problem 9)*
