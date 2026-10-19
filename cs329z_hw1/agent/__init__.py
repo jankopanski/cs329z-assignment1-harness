@@ -1,1 +1,1 @@
-"""Your Part 2 agent goes in this package."""
+"""Part 2: Cardinal Agent components."""
