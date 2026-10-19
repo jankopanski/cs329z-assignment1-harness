@@ -7,7 +7,7 @@ import re
 import threading
 from typing import Any, Optional
 
-from cs329z_hw1 import data
+from cs329z_hw1 import adapters, data
 from cs329z_hw1.pipelines.bm25 import BM25Index, build_bm25_index, search_bm25
 from cs329z_hw1.tokenizer import tokenize
 from cs329z_hw1.tokens import count_tokens
@@ -392,3 +392,78 @@ def get_shared_doc_index() -> DocIndex:
         if _cached_doc_index is None:
             _cached_doc_index = build_doc_index(data.load_docs())
         return _cached_doc_index
+
+
+def format_search_docs_output(query: str, k: int = 5, index: Optional[Any] = None) -> str:
+    """Execute ``search_docs`` and format the results (or empty-result guidance) for the LLM."""
+    idx = index if index is not None else get_shared_doc_index()
+    results = adapters.run_search_docs(idx, query, k=k)
+    if not results:
+        available_ids = ", ".join(getattr(idx, "doc_ids", []))
+        id_hint = (
+            f"\nAvailable document IDs (which can also be read directly with read_doc): {available_ids}"
+            if available_ids
+            else ""
+        )
+        return (
+            f"No Cardinal Energy documents matched query {query!r}. "
+            "Because search_docs uses exact BM25 word matching, try searching again with "
+            "alternative keywords, synonyms, or broader policy terms."
+            f"{id_hint}"
+        )
+
+    header = (
+        "Note: search_docs returns ONLY a short excerpt (lines start_line..end_line of total_lines), "
+        "NOT the full section or document.\n"
+        "- If a matching document or newer announcement/memo does not show the complete answer in the "
+        "short snippet below, you MUST call read_doc(doc_id=..., start_line=...) (use start_line=1 for "
+        "short announcements/memos, or the snippet's start_line for longer documents) to read the full section.\n"
+        "- When two documents, memos, or announcements cover the same topic and disagree, the one with "
+        "the later effective/posted date supersedes the earlier one."
+    )
+    blocks: list[str] = [header]
+    for rank, item in enumerate(results, start=1):
+        date_part = f" | {item['date']}" if item.get("date") else ""
+        loc_part = ""
+        trunc_note = ""
+        if "start_line" in item and "end_line" in item:
+            s_line = item["start_line"]
+            e_line = item["end_line"]
+            sec_s = item.get("section_start_line", s_line)
+            sec_e = item.get("section_end_line", e_line)
+            total_part = f" of {item['total_lines']}" if "total_lines" in item else ""
+            loc_part = f" | lines {s_line}..{e_line}{total_part}"
+            if s_line > sec_s or e_line < sec_e:
+                trunc_note = (
+                    f"\n[Section truncated: snippet shows only lines {s_line}..{e_line} of section "
+                    f"lines {sec_s}..{sec_e}. Call read_doc(doc_id={item['doc_id']!r}, start_line={sec_s}) "
+                    f"to read the full section.]"
+                )
+        blocks.append(
+            f"[{rank}] doc_id={item['doc_id']} | title={item['title']}{date_part}{loc_part}\n"
+            f"Snippet:\n{item['snippet']}{trunc_note}"
+        )
+    return "\n\n".join(blocks)
+
+
+def format_read_doc_output(doc_id: str, start_line: int = 1, index: Optional[Any] = None) -> str:
+    """Execute ``read_doc`` and format the bounded line window and metadata for the LLM."""
+    idx = index if index is not None else get_shared_doc_index()
+    win = adapters.run_read_doc(idx, doc_id, start_line=start_line)
+    meta_parts = [f"Document: {win['doc_id']}"]
+    docs_map = getattr(idx, "docs_by_id", None)
+    if isinstance(docs_map, dict) and win["doc_id"] in docs_map:
+        entry = docs_map[win["doc_id"]]
+        if getattr(entry, "title", ""):
+            meta_parts.append(f"Title: {entry.title}")
+        if getattr(entry, "date_info", ""):
+            meta_parts.append(entry.date_info)
+    meta_parts.append(f"Lines: {win['start_line']}..{win['end_line']} of {win['total_lines']}")
+    header = " | ".join(meta_parts)
+    footer = ""
+    if win["end_line"] < win["total_lines"]:
+        footer = (
+            f"\n[... To read the next window, call read_doc(doc_id={win['doc_id']!r}, "
+            f"start_line={win['end_line'] + 1})]"
+        )
+    return f"{header}\n{win['text']}{footer}"
