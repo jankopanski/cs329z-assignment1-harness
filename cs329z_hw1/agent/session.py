@@ -6,6 +6,10 @@ import copy
 import re
 from typing import Any, Literal, Optional
 
+from cs329z_hw1.agent.cardinal_tools import (
+    make_cardinal_tool_map,
+    resolve_session_tools,
+)
 from cs329z_hw1.agent.protocol import parse_response, render_tools
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.llm import OutputTruncated
@@ -83,7 +87,9 @@ class AgentSession:
         self.aux_lm = self.config.aux_lm if self.config.aux_lm is not None else lm
         self._mode: Literal["confirm", "auto"] = self.config.mode
         self._transcript: list[dict] = []
-        self.registry = ToolRegistry(list(tools) if tools is not None else [])
+        cardinal_map = make_cardinal_tool_map(self.aux_lm, self.config)
+        resolved_tools = resolve_session_tools(tools, self.config, cardinal_map)
+        self.registry = ToolRegistry(resolved_tools)
 
     @property
     def transcript(self) -> list[dict]:

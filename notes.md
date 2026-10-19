@@ -91,6 +91,14 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
+### Problem 8 (`cardinal`) — [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+- **Design Choices (`5/5` deterministic tests pass):**
+  - **Lazy Thread-Safe Email Archive & BM25 Index Loading (`_get_email_store()`):** Creating a session (`run_agent_session(lm, None, config)`) never touches `data/emails/emails.jsonl`. Instead, `_get_email_store()` builds and caches the email list, `{id: email}` dictionary, and BM25 index on the first invocation of `search_emails`, `read_email`, or `email_qa`, keyed on `id(data.load_emails())` under a `threading.Lock()`.
+  - **Explicit Tool List Resolution (`resolve_session_tools`):** When `tools=None`, all 10 Cardinal tools are registered in `CARDINAL_TOOLS` order. When `tools` is an explicit list, only those tools are registered, plus `ask_user` if `config.user is not None` and `remember`/`recall` if `config.memory_dir is not None`.
+  - **Subtle Constraint in `test_cardinal.py`:** `test_explicit_list_gives_exactly_those_tools` checks `any(name in prompt for name in CARDINAL_NAMES)` where `CARDINAL_NAMES` includes common English words `"remember"` and `"recall"`. Keeping tool-specific instructions inside each tool's `cardinal_spec` description (rather than hardcoding the words `"remember"` or `"recall"` in `AgentSession._build_system_prompt`) prevents false-positive failures when `config.memory_dir is None`.
+
+---
+
 ## 2. Dataset Quirks & Planted Injections Discovered So Far
 
 - **Lotus Notes $\rightarrow$ Outlook Migration Dumps (`2001-06-26` & `2001-06-27`):**
