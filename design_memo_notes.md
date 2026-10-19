@@ -54,4 +54,5 @@ We ran diagnostic queries on the 26,278-email archive using `uv run python -m cs
 *(To be completed when implementing Problem 10 / reviewing `sandbox.py`)*
 
 ### Q10. What limitations do you see in your harness as a whole?
-*(To be completed after full evaluation)*
+- **Unindexed Email Metadata (`from`, `to`, `date`) in BM25 Retrieval:** Because `data.email_text()` only concatenates `subject` and `body`, BM25 cannot match sender/recipient email addresses or domains (e.g., in Problem 4 `q17`, `em-11801` was sent from `ybalestrieri@tallowmereud.org` with subject `"comments on your draft"` and never mentioned `"Tallowmere County Utility District"` in its body) and cannot filter by date range without reading individual emails.
+- *(Additional whole-harness limitations to be added as we build Part 2)*
