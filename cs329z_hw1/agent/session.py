@@ -28,11 +28,11 @@ _FINAL_ANSWER_BLOCK_RE = re.compile(
 )
 _FINAL_ANSWER_TAG_RE = re.compile(r"\[/?FINAL_ANSWER\]")
 
-# Matches short first-person future-tense promises to invoke a tool or search
+# Matches short first-person future-tense promises or offers to invoke a tool or search
 # when the model accidentally stops before emitting [TOOL_CALL]...[/TOOL_CALL].
 _ACTION_PROMISE_RE = re.compile(
-    r"\b(?:I'll|I\s+will|I\s+am\s+going\s+to|I'm\s+going\s+to|Let\s+me|Let's)\s+"
-    r"(?:now\s+|first\s+|quickly\s+|just\s+)?"
+    r"\b(?:I'll|I\s+will|I\s+am\s+going\s+to|I'm\s+going\s+to|Let\s+me|Let's|I\s+can)\s+"
+    r"(?:now\s+|first\s+|quickly\s+|just\s+|also\s+)?"
     r"(?:look\b|search\b|check\b|run\b|call\b|read\b|query\b|find\b|fetch\b|use\b|inspect\b|execute\b)",
     re.IGNORECASE,
 )
@@ -111,6 +111,9 @@ class AgentSession:
         return (
             "You are Cardinal, a helpful and accurate AI assistant.\n\n"
             f"{rendered_tools}\n\n"
+            "Act autonomously: if a search or tool call finds no match in one source (e.g., emails vs. "
+            "company documents), immediately search the other relevant source or try alternative keywords "
+            "before concluding. Never stop to say 'I can check...' without emitting the tool call.\n"
             "When you have the final answer for the user and do not need any more tool calls, "
             "you must wrap your final response in [FINAL_ANSWER]...[/FINAL_ANSWER]."
         )

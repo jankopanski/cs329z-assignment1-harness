@@ -6,6 +6,7 @@ import threading
 from typing import Any, Callable, Optional
 
 from cs329z_hw1 import adapters, data, sandbox
+from cs329z_hw1.agent.doc_search import get_shared_doc_index
 from cs329z_hw1.cardinal import CARDINAL_TOOLS, cardinal_spec
 from cs329z_hw1.pipelines.bm25 import BM25Index, build_bm25_index, search_bm25
 from cs329z_hw1.pipelines.digest import generate_daily_digest
@@ -69,7 +70,11 @@ def make_cardinal_tool_map(
         emails, _, bm25 = _get_email_store()
         hits = search_bm25(bm25, query, k=k)
         if not hits:
-            return f"No emails found matching query: {query!r}."
+            return (
+                f"No emails found in the 2001 email archive matching query: {query!r}. "
+                "Try broader keywords, or if the question is about Cardinal Energy company policies, "
+                "project briefs, org chart, products, or engineering docs, call search_docs."
+            )
         blocks: list[str] = []
         for rank, (doc_idx, score) in enumerate(hits, start=1):
             em = emails[doc_idx]
@@ -101,7 +106,11 @@ def make_cardinal_tool_map(
         ans = res.get("answer")
         support = res.get("support") or []
         if ans is None:
-            return "No answer found in the email archive."
+            return (
+                "No answer found in the 2001 email archive. If this question is about Cardinal Energy's "
+                "internal company documents, project briefs, org chart, products, engineering specs, or "
+                "policies, call search_docs now."
+            )
         return f"Answer: {ans}\nSupporting email IDs: {', '.join(support)}"
 
     def daily_digest(date: str) -> str:
@@ -109,24 +118,74 @@ def make_cardinal_tool_map(
         return generate_daily_digest(day_emails, aux_lm)
 
     def search_docs(query: str, k: int = 5) -> str:
-        idx = doc_index_getter() if doc_index_getter is not None else adapters.run_build_doc_index(data.load_docs())
+        idx = doc_index_getter() if doc_index_getter is not None else get_shared_doc_index()
         results = adapters.run_search_docs(idx, query, k=k)
         if not results:
-            return f"No Cardinal Energy documents matched query: {query!r}."
-        lines: list[str] = []
-        for rank, item in enumerate(results, start=1):
-            lines.append(
-                f"[{rank}] doc_id={item['doc_id']} | title={item['title']}\nSnippet: {item['snippet']}"
+            available_ids = ", ".join(getattr(idx, "doc_ids", []))
+            id_hint = (
+                f"\nAvailable document IDs (which can also be read directly with read_doc): {available_ids}"
+                if available_ids
+                else ""
             )
-        return "\n\n".join(lines)
+            return (
+                f"No Cardinal Energy documents matched query {query!r}. "
+                "Because search_docs uses exact BM25 word matching, try searching again with "
+                "alternative keywords, synonyms, or broader policy terms."
+                f"{id_hint}"
+            )
+        header = (
+            "Note: search_docs returns ONLY a short excerpt (lines start_line..end_line of total_lines), "
+            "NOT the full section or document.\n"
+            "- If a matching document or newer announcement/memo does not show the complete answer in the "
+            "short snippet below, you MUST call read_doc(doc_id=..., start_line=...) (use start_line=1 for "
+            "short announcements/memos, or the snippet's start_line for longer documents) to read the full section.\n"
+            "- When two documents, memos, or announcements cover the same topic and disagree, the one with "
+            "the later effective/posted date supersedes the earlier one."
+        )
+        blocks: list[str] = [header]
+        for rank, item in enumerate(results, start=1):
+            date_part = f" | {item['date']}" if item.get("date") else ""
+            loc_part = ""
+            trunc_note = ""
+            if "start_line" in item and "end_line" in item:
+                s_line = item["start_line"]
+                e_line = item["end_line"]
+                sec_s = item.get("section_start_line", s_line)
+                sec_e = item.get("section_end_line", e_line)
+                total_part = f" of {item['total_lines']}" if "total_lines" in item else ""
+                loc_part = f" | lines {s_line}..{e_line}{total_part}"
+                if s_line > sec_s or e_line < sec_e:
+                    trunc_note = (
+                        f"\n[Section truncated: snippet shows only lines {s_line}..{e_line} of section "
+                        f"lines {sec_s}..{sec_e}. Call read_doc(doc_id={item['doc_id']!r}, start_line={sec_s}) "
+                        f"to read the full section.]"
+                    )
+            blocks.append(
+                f"[{rank}] doc_id={item['doc_id']} | title={item['title']}{date_part}{loc_part}\n"
+                f"Snippet:\n{item['snippet']}{trunc_note}"
+            )
+        return "\n\n".join(blocks)
 
     def read_doc(doc_id: str, start_line: int = 1) -> str:
-        idx = doc_index_getter() if doc_index_getter is not None else adapters.run_build_doc_index(data.load_docs())
+        idx = doc_index_getter() if doc_index_getter is not None else get_shared_doc_index()
         win = adapters.run_read_doc(idx, doc_id, start_line=start_line)
-        return (
-            f"Document: {win['doc_id']} (lines {win['start_line']}..{win['end_line']} of {win['total_lines']})\n"
-            f"{win['text']}"
-        )
+        meta_parts = [f"Document: {win['doc_id']}"]
+        docs_map = getattr(idx, "docs_by_id", None)
+        if isinstance(docs_map, dict) and win["doc_id"] in docs_map:
+            entry = docs_map[win["doc_id"]]
+            if getattr(entry, "title", ""):
+                meta_parts.append(f"Title: {entry.title}")
+            if getattr(entry, "date_info", ""):
+                meta_parts.append(entry.date_info)
+        meta_parts.append(f"Lines: {win['start_line']}..{win['end_line']} of {win['total_lines']}")
+        header = " | ".join(meta_parts)
+        footer = ""
+        if win["end_line"] < win["total_lines"]:
+            footer = (
+                f"\n[... To read the next window, call read_doc(doc_id={win['doc_id']!r}, "
+                f"start_line={win['end_line'] + 1})]"
+            )
+        return f"{header}\n{win['text']}{footer}"
 
     def run_terminal(cmd: str) -> str:
         if terminal_runner is not None:
@@ -166,19 +225,19 @@ def make_cardinal_tool_map(
     specs = {
         "search_emails": cardinal_spec(
             "search_emails",
-            "BM25 keyword search over the 2001 corporate email archive (26,278 emails). "
+            "BM25 keyword search over the historical 2001 corporate email archive (26,278 emails). "
             "Returns the top-k matching emails with their ID, date, sender, recipients, subject, and body preview.",
             search_emails,
         ),
         "read_email": cardinal_spec(
             "read_email",
-            "Read the full headers and body of a specific email from the archive by its email_id (e.g. 'em-01553').",
+            "Read the full headers and body of a specific email from the 2001 email archive by its email_id (e.g. 'em-01553').",
             read_email,
         ),
         "email_qa": cardinal_spec(
             "email_qa",
-            "Multi-hop question answering pipeline over the email archive. Best for specific factual or multi-hop "
-            "questions about projects, people, counterparties, or decisions in the 2001 email archive.",
+            "Multi-hop question answering pipeline over the historical 2001 email archive. Best for questions "
+            "specifically about 2001 emails, email threads, senders/recipients, or historical 2001 energy deals.",
             email_qa,
         ),
         "daily_digest": cardinal_spec(
@@ -189,15 +248,17 @@ def make_cardinal_tool_map(
         ),
         "search_docs": cardinal_spec(
             "search_docs",
-            "BM25 search over the 24 internal Cardinal Energy company documents (handbook, HR/expense policies, "
-            "org chart, engineering docs, and announcements). Returns top-k matching doc_id, title, and snippet. "
-            "Note: newer announcements may supersede older policy documents.",
+            "BM25 search over the 24 internal Cardinal Energy company documents (employee handbook, HR/PTO/travel/expense "
+            "policies, org chart and team leads, project briefs, product and pricing guides, engineering and firmware "
+            "specs, security policies, memos, and announcements). Returns top-k short section snippets with doc_id, "
+            "title, effective/posted date, and 1-based line numbers (start_line..end_line). Always call read_doc when a "
+            "snippet is only a partial excerpt of the relevant section or superseding announcement.",
             search_docs,
         ),
         "read_doc": cardinal_spec(
             "read_doc",
-            "Read a bounded line window of a Cardinal Energy company document by doc_id starting at 1-based "
-            "start_line. Returns start_line, end_line, total_lines, and the window text.",
+            "Read a bounded line window (<= 1,000 tokens) of a Cardinal Energy company document by doc_id starting "
+            "at 1-based start_line. Use the start_line from a search_docs snippet or 1 to read from the top.",
             read_doc,
         ),
         "run_terminal": cardinal_spec(
