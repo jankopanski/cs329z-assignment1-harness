@@ -5,16 +5,17 @@ from __future__ import annotations
 import threading
 from typing import Any, Callable, Optional
 
-from cs329z_hw1 import data, sandbox
+from cs329z_hw1 import data
 from cs329z_hw1.agent.doc_search import (
     format_read_doc_output,
     format_search_docs_output,
 )
+from cs329z_hw1.agent.terminal import execute_terminal_tool
 from cs329z_hw1.cardinal import CARDINAL_TOOLS, cardinal_spec
 from cs329z_hw1.pipelines.bm25 import BM25Index, build_bm25_index, search_bm25
 from cs329z_hw1.pipelines.digest import generate_daily_digest
 from cs329z_hw1.pipelines.email_qa import answer_email_qa
-from cs329z_hw1.types import AgentConfig, Email, LMCallable, ToolSpec
+from cs329z_hw1.types import AgentConfig, Email, LMCallable, ToolResult, ToolSpec
 
 _email_store_lock = threading.Lock()
 _cached_emails_id: Optional[int] = None
@@ -118,24 +119,9 @@ def tool_daily_digest(date: str, aux_lm: LMCallable) -> str:
     return generate_daily_digest(day_emails, aux_lm)
 
 
-def tool_run_terminal(cmd: str, config: AgentConfig) -> str:
+def tool_run_terminal(cmd: str, config: AgentConfig) -> ToolResult:
     """Execute one command in the sandboxed workspace."""
-    res = sandbox.run_terminal(
-        cmd,
-        workspace=config.workspace,
-        timeout=config.terminal_timeout,
-    )
-    if res.rejected:
-        raise RuntimeError(f"Command rejected by sandbox: {res.reason}")
-    if res.timed_out:
-        raise RuntimeError(
-            f"Command timed out after {config.terminal_timeout}s.\n"
-            f"exit_code: {res.exit_code}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}"
-        )
-    output = f"exit_code: {res.exit_code}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}"
-    if res.exit_code != 0:
-        raise RuntimeError(output)
-    return output
+    return execute_terminal_tool(cmd, config)
 
 
 def tool_ask_user(question: str, config: AgentConfig) -> str:
@@ -200,9 +186,11 @@ def make_cardinal_tool_map(
         "run_terminal": cardinal_spec(
             "run_terminal",
             "Execute one shell command in the sandboxed workspace (which contains 'emails.jsonl' and 'docs/'). "
-            "Only allowlisted programs (such as python3 and standard text utilities) are permitted; command "
-            "substitution ($(...), `...`) and here-documents (<<) are rejected, so write multi-line Python "
-            "scripts as python3 -c '...'.",
+            "Use this tool (e.g. python3 -c '...') whenever a question requires exact counting, filtering, sorting, "
+            "ranking, or statistical computation over 'emails.jsonl' (each line is a JSON object with keys: "
+            "'id', 'thread_id', 'date', 'from', 'to' [list of addresses], 'subject', 'body', 'reply_to'). "
+            "Only allowlisted programs (python3, sed, awk, grep, head, tail, wc, sort, uniq, jq, etc.) are permitted; "
+            "command substitution ($(...), `...`) and here-documents (<<) are rejected.",
             terminal_runner if terminal_runner is not None else (lambda cmd: tool_run_terminal(cmd, config)),
         ),
         "remember": cardinal_spec(

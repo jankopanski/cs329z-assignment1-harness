@@ -114,6 +114,22 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
+### Problem 10 (`terminal`) — [`cs329z_hw1/agent/terminal.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/terminal.py), [`cs329z_hw1/agent/registry.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/registry.py) & [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+- **Design Choices (`9/9` deterministic tests pass, `10/10` (100%) live accuracy in 1 command per question):**
+  1. **Single Fixed Per-Stream Constant (`MAX_STREAM_TOKENS = 1000`):**
+     - Rather than coupling `terminal.py` to a formula of `config.context_budget` (which belongs to Problem 11's session-level context compaction across arbitrary numbers of turns), `_truncate_stream` caps any single `stdout` or `stderr` stream at `MAX_STREAM_TOKENS = 1000` (`500` tokens of Head + `500` tokens of Tail).
+     - Streams $\le 1,000$ tokens are returned in full; streams $> 1,000$ tokens keep complete lines from the front (`<= 500` tokens) and back (`<= 500` tokens), with a character-slice fallback (`_slice_chars_to_token_budget`) if a single line has no newlines and exceeds `500` tokens.
+  2. **Out-of-Workspace Spill File (`/tmp/cardinal/cmd_<id>_<stream>.log`):**
+     - When a stream is truncated, `_write_spill_file` saves the full untruncated output to `/tmp/cardinal/cmd_<id>_<stream>.log` (falling back to `/tmp/cardinal_<uid>` if `/tmp/cardinal` is owned by another user) and inserts a banner between Head and Tail reporting `total <N> lines (<M> chars)`, how many lines are shown in Head and Tail, and the exact `/tmp/cardinal/...` path.
+     - Storing spill files in `/tmp/cardinal/...` rather than `config.workspace` keeps `ls` and `find` inside the workspace completely unpolluted while remaining readable inside both macOS `sandbox-exec` and Linux `bwrap`.
+     - On `t09` (*"print the subject of every email dated in July 2001... tell me how many lines that is"*) followed by `t09-followup` (*"what is the subject on line 6201"*), the banner gives the exact line count (`10688 lines`) on the first turn and lets the model inspect line 6201 directly on the follow-up turn (`1` command each).
+  3. **Direct `ToolResult` Return Instead of Exception Control Flow:**
+     - `ToolRegistry.execute` passes through `ToolResult` instances directly (`if isinstance(output, ToolResult): return output`), allowing `execute_terminal_tool(cmd, config)` to return `ToolResult(status="ok" | "tool_error", content=...)` cleanly as a normal value (`status="ok"` iff `not res.rejected and not res.timed_out and res.exit_code == 0`, else `"tool_error"`) without raising `RuntimeError` or prepending wrapper text.
+  4. **Documenting `emails.jsonl` Schema in `run_terminal`'s Tool Description:**
+     - Including the exact JSON keys of `emails.jsonl` (`id`, `thread_id`, `date`, `from`, `to` [list of addresses], `subject`, `body`, `reply_to`) in `run_terminal`'s description allowed `gpt-6-luna` to answer all 10 live terminal questions in **1 command each** without wasting an exploratory turn inspecting the file schema.
+
+---
+
 ## 2. Dataset Quirks & Planted Injections Discovered So Far
 
 - **Lotus Notes $\rightarrow$ Outlook Migration Dumps (`2001-06-26` & `2001-06-27`):**

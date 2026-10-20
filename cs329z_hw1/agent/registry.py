@@ -87,4 +87,6 @@ class ToolRegistry:
                 content=f"Error executing tool {name!r} ({type(exc).__name__}): {exc}",
             )
 
+        if isinstance(output, ToolResult):
+            return output
         return ToolResult(status="ok", content=str(output))
