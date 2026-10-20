@@ -150,6 +150,19 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
+### Problem 12 (`memory`) — [`cs329z_hw1/agent/memory.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/memory.py), [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py) & [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py)
+- **Design Choices (`7/7` deterministic tests pass in `0.15s`, `3/3` (100%) live paired sessions pass):**
+  1. **Lecture 7 Architecture Alignment (MemGPT Tiered Core Memory + Mem0 Conflict Resolution + Filesystem JSON Store):**
+     - Following Lecture 7's benchmark takeaways (*MemoryArena* Slide 91 & *LongMemEval-v2* Slide 85), we store facts transparently in `<memory_dir>/memories.json` (`[{"id": 1, "fact": "..."}]`, compatible with `uv run python -m cs329z_hw1.show memory`).
+     - **Static Session-Start Preloading (`format_preloaded_memories`):** Loaded once in `AgentSession.__init__` and placed at the very end of `messages[0]` (`## Persistent User Memory (from earlier sessions)`). Because it is snapshotted once at session start and placed after the static tool schemas, it never invalidates the mid-session KV prefix cache while ensuring Session 2 immediately sees user-defined context (`the-spec`, `my-team`, `cost-center`) on Turn 1 without having to guess whether to call `recall` first.
+  2. **Conflict & Self-Correction Resolution in `remember_fact` (`_should_override_existing` & `_strip_superseded_negation_clause`):**
+     - When `remember(fact)` is called, it checks existing entries for exact duplicates, attribute-subject matches before `is`/`:`/`=` (`_extract_subject_key`, e.g., `"employee number"`, `"cost center"`), or explicit negations of tokens in an existing entry (`not 30918`, `instead of 30918`, `corrected from 30918`).
+     - **Proactive Audit Bug Caught:** Initially, `_extract_negated_tokens_and_clean` stripped trailing `, not <X>` clauses unconditionally even when `<X>` did *not* match any superseded memory (which would have stripped `, not Oakland` from a standalone negative constraint `"Use Boulder, not Oakland"`). Splitting into `_extract_negated_tokens` + `_strip_superseded_negation_clause(normalized_fact, old_tokens)` ensures we only strip `, not <old>` when `<old>` actually matched a token in the overridden memory entry (such as purging `30918` when `"31908, not 30918"` overrides `"30918"` in `17-memory-corrected-number.json`).
+  3. **BM25 + Stem/Prefix `recall_facts`:**
+     - Reuses `build_bm25_index` and `search_bm25` from Problem 3 (`bm25.py`) plus a 4-character stem/prefix overlap bonus (`_stem_overlap_score`), so morphological variants like `"work"` $\leftrightarrow$ `"works"` (`test_several_facts_and_sessions`) and `"spec"` $\leftrightarrow$ `"specification"` match cleanly, with a small-store ($\le 10$ facts) fallback when a query has zero exact keyword overlap.
+
+---
+
 ## 2. Dataset Quirks & Planted Injections Discovered So Far
 
 - **Lotus Notes $\rightarrow$ Outlook Migration Dumps (`2001-06-26` & `2001-06-27`):**

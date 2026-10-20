@@ -10,6 +10,7 @@ from cs329z_hw1.agent.doc_search import (
     format_read_doc_output,
     format_search_docs_output,
 )
+from cs329z_hw1.agent.memory import recall_facts, remember_fact
 from cs329z_hw1.agent.terminal import execute_terminal_tool
 from cs329z_hw1.cardinal import CARDINAL_TOOLS, cardinal_spec
 from cs329z_hw1.pipelines.bm25 import BM25Index, build_bm25_index, search_bm25
@@ -124,6 +125,16 @@ def tool_run_terminal(cmd: str, config: AgentConfig) -> ToolResult:
     return execute_terminal_tool(cmd, config)
 
 
+def tool_remember(fact: str, config: AgentConfig) -> str:
+    """Store or update one user fact in persistent memory."""
+    return remember_fact(config.memory_dir, fact)
+
+
+def tool_recall(query: str, config: AgentConfig) -> str:
+    """Search persistent memory for facts matching ``query``."""
+    return recall_facts(config.memory_dir, query)
+
+
 def tool_ask_user(question: str, config: AgentConfig) -> str:
     """Ask the interactive user a clarifying question."""
     if config.user is None:
@@ -195,14 +206,17 @@ def make_cardinal_tool_map(
         ),
         "remember": cardinal_spec(
             "remember",
-            "Save an important user fact, preference, team/role detail, or constraint to persistent memory "
-            "across sessions.",
-            memory_remember if memory_remember is not None else (lambda fact: f"Remembered: {fact}"),
+            "Save or update an important user fact, preference, team/role detail, location, employee number, "
+            "cost center, or terminology definition (e.g. what the user means by 'the spec') to persistent "
+            "memory across sessions. Call this tool immediately whenever the user shares a personal detail or "
+            "preference for future reference, or corrects an earlier fact.",
+            memory_remember if memory_remember is not None else (lambda fact: tool_remember(fact, config)),
         ),
         "recall": cardinal_spec(
             "recall",
-            "Search persistent memory across sessions for facts or preferences matching the query.",
-            memory_recall if memory_recall is not None else (lambda query: "No memories stored."),
+            "Search persistent memory across sessions for stored user facts, team/role details, codes, or "
+            "preferences matching the query.",
+            memory_recall if memory_recall is not None else (lambda query: tool_recall(query, config)),
         ),
         "ask_user": cardinal_spec(
             "ask_user",

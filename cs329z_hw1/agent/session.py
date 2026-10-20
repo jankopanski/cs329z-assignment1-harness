@@ -11,6 +11,7 @@ from cs329z_hw1.agent.cardinal_tools import (
     resolve_session_tools,
 )
 from cs329z_hw1.agent.compaction import CompactionState, build_compacted_messages
+from cs329z_hw1.agent.memory import format_preloaded_memories
 from cs329z_hw1.agent.protocol import parse_response, render_tools
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.llm import OutputTruncated
@@ -89,6 +90,7 @@ class AgentSession:
         self._mode: Literal["confirm", "auto"] = self.config.mode
         self._transcript: list[dict] = []
         self._compaction_state = CompactionState()
+        self._preloaded_memories = format_preloaded_memories(self.config.memory_dir)
         cardinal_map = make_cardinal_tool_map(self.aux_lm, self.config)
         resolved_tools = resolve_session_tools(tools, self.config, cardinal_map)
         self.registry = ToolRegistry(resolved_tools)
@@ -118,6 +120,7 @@ class AgentSession:
             "before concluding. Never stop to say 'I can check...' without emitting the tool call.\n"
             "When you have the final answer for the user and do not need any more tool calls, "
             "you must wrap your final response in [FINAL_ANSWER]...[/FINAL_ANSWER]."
+            f"{self._preloaded_memories}"
         )
 
     def _build_messages(self) -> list[Message]:
