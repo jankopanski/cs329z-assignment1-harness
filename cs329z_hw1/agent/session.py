@@ -10,6 +10,7 @@ from cs329z_hw1.agent.cardinal_tools import (
     make_cardinal_tool_map,
     resolve_session_tools,
 )
+from cs329z_hw1.agent.compaction import CompactionState, build_compacted_messages
 from cs329z_hw1.agent.protocol import parse_response, render_tools
 from cs329z_hw1.agent.registry import ToolRegistry
 from cs329z_hw1.llm import OutputTruncated
@@ -87,6 +88,7 @@ class AgentSession:
         self.aux_lm = self.config.aux_lm if self.config.aux_lm is not None else lm
         self._mode: Literal["confirm", "auto"] = self.config.mode
         self._transcript: list[dict] = []
+        self._compaction_state = CompactionState()
         cardinal_map = make_cardinal_tool_map(self.aux_lm, self.config)
         resolved_tools = resolve_session_tools(tools, self.config, cardinal_map)
         self.registry = ToolRegistry(resolved_tools)
@@ -119,39 +121,14 @@ class AgentSession:
         )
 
     def _build_messages(self) -> list[Message]:
-        """Construct the chat message list from the session transcript."""
-        messages: list[Message] = [
-            {"role": "system", "content": self._build_system_prompt()}
-        ]
-        for event in self._transcript:
-            etype = event.get("type")
-            if etype == "user":
-                messages.append({"role": "user", "content": event["content"]})
-            elif etype == "assistant":
-                messages.append({"role": "assistant", "content": event["content"]})
-            elif etype == "tool_result":
-                name = event.get("name", "")
-                status = event.get("status", "")
-                content = event.get("content", "")
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"[TOOL_RESULT name={name} status={status}]\n"
-                            f"{content}\n"
-                            f"[/TOOL_RESULT]"
-                        ),
-                    }
-                )
-            elif etype == "error":
-                content = event.get("content", "")
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": f"[ERROR]\n{content}\n[/ERROR]",
-                    }
-                )
-        return messages
+        """Construct the compacted chat message list from the session transcript."""
+        return build_compacted_messages(
+            system_prompt=self._build_system_prompt(),
+            transcript=self._transcript,
+            config=self.config,
+            aux_lm=self.aux_lm,
+            state=self._compaction_state,
+        )
 
     def _make_result(self, text: str, status: Literal["done", "max_turns", "token_budget", "malformed"]) -> AgentResult:
         final_text = text.strip() if text and text.strip() else f"Agent stopped with status: {status}."

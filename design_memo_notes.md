@@ -108,7 +108,33 @@ Our terminal execution and observation policy in [`cs329z_hw1/agent/terminal.py`
    - **Why this works on multi-step follow-ups (`t09` & `t09-followup`):** When `t09` asks the model to print all July 2001 subjects and report how many lines that is, the truncation banner immediately gives the exact line count (`total 10688 lines`) while keeping the tool result to ~1,050 tokens. When `t09-followup` then asks for line `6201` of that output in the same session, the model can directly inspect line 6201 (e.g., `sed -n '6201p' /tmp/cardinal/cmd_...`) in a single command (`10/10` live accuracy, `1` command per question).
 
 ### Q6. Your compaction policy (Problem 11 (`compaction`)): how does it work? What goes first, and what do you never let go of?
-*(To be completed when implementing Problem 11)*
+Our context compaction policy in [`cs329z_hw1/agent/compaction.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py) (modeled on OpenHands's `ObservationMaskingCondenser` + Claude Code's `microcompact` and 4-section `/compact` structure) enforces `count_message_tokens(messages) <= config.context_budget` before every `self.lm(messages)` call while leaving `session.transcript` strictly append-only and immutable:
+
+1. **Fast Path (No Compaction Needed):**
+   - [`build_compacted_messages`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py#L442-L547) projects `session.transcript` into `raw_messages`. If `count_message_tokens(raw_messages) <= config.context_budget`, it returns `raw_messages` unchanged so short sessions lose nothing.
+
+2. **What Goes First (Stage 1 — Lossless Observation Masking to `/tmp/cardinal/` with Follow-Up Deduction):**
+   - Because tool observations account for >80% of tokens in agent trajectories (JetBrains study, Lecture 6 Slide 66), when `raw_messages` exceeds `config.context_budget`, we first mask `[TOOL_RESULT]` bodies from completed earlier user requests (`segments[:-1]`), starting from the oldest tool result forward (`microcompact`).
+   - Rather than discarding masked observations or showing an uninformative first line, [`_build_masked_observation_text`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py#L97-L133) writes the full untruncated observation to `/tmp/cardinal/obs_<idx>_<tool>.log` and replaces its body in `messages` with:
+     1. The tool call signature and status (`<tool_name>(<args>) (status=<status>)`),
+     2. A 1-line summary deduced from the **immediately following `assistant` reply** in `session.transcript` ([`_deduce_followup_summary`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py#L69-L94), capturing what the LLM itself concluded or did next after reading that observation, at zero extra LLM cost), and
+     3. A file pointer (`Full output in /tmp/cardinal/obs_<idx>_<tool>.log`).
+   - As soon as masking older tool results brings `count_message_tokens(messages) <= config.context_budget`, compaction stops and returns `messages`.
+
+3. **What Goes Second (Stage 2 — 5-Section `[COMPACTED_SUMMARY]` Combining Verbatim User Requests + `aux_lm` State Synthesis):**
+   - When masking all older tool observations in `segments[start_seg:-1]` is still not enough to fit within `config.context_budget`, [`_build_compacted_summary_message`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py#L368-L426) folds completed earlier requests (`segments[:-1]`) into a single structured `[COMPACTED_SUMMARY]` message (`[System Prompt] + [Compacted Summary] + [Active Turn History]`) with five sections:
+     1. `### All User Messages` (built deterministically from the compacted turns in `session.transcript`).
+     2. `### Primary Request` (synthesized by `config.aux_lm` to capture the user's overarching goal as it evolves across turns).
+     3. `### Explicit User Constraints` (synthesized by `config.aux_lm`, carrying forward all rules, preferences, budgets, numbers, dates, locations, and negative constraints like `"not X"` from any `Prior Summary` and newly compacted turns unless explicitly overridden).
+     4. `### Key Findings & Actions Taken` (synthesized by `config.aux_lm`, merging findings, completed checks, and `/tmp/cardinal/obs_...` log paths).
+     5. `### Current Pending Task` (synthesized by `config.aux_lm` from the active user request).
+   - Because `state.compacted_upto_seg` records how many completed segments are already represented in `[COMPACTED_SUMMARY]`, subsequent turns start directly from `[System Prompt] + [COMPACTED_SUMMARY] + segments[state.compacted_upto_seg:]` and apply Stage 1 Observation Masking to new intermediate turns before needing another `aux_lm` call.
+   - Finally, if the active turn itself contains a single giant tool output larger than `config.context_budget` (e.g., 30,000 tokens from `big_output(n_lines=3000)` against a 4,000-token budget), [`_fit_messages_by_truncating_large_results`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py#L244-L307) writes the full output to `/tmp/cardinal/obs_<idx>_<tool>.log` and truncates the active tool result body (Head + Tail + file pointer) to fit the exact remaining token budget.
+
+4. **What We Never Let Go Of (Pinned Invariants):**
+   - **The System Prompt** (`messages[0]`, containing tool schemas and protocol rules).
+   - **The Active User Message** (`segments[-1][0]`, guaranteed present verbatim in `[Active Turn History]` on every model call of that `send()`).
+   - **Initial & Explicit User Constraints** (pinned both verbatim in `### Primary Request & Explicit User Constraints` / `### All User Messages / Instructions` and in the `aux_lm` rolling summary—ensuring constraints like `"budget cap is 18,450 dollars"` and `"Boulder, not in Oakland"` survive 11 intervening tool-heavy requests and 56 model calls under a 4,000-token budget).
 
 ### Q7. Your memory policy (Problem 12 (`memory`)): check the memory stores after the evaluation run (`uv run python -m cs329z_hw1.show memory` prints them). What is there? Does it make sense to store as a memory? Is anything missing that would have been useful to remember?
 *(To be completed when implementing Problem 12 & running Problem 15)*
