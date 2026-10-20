@@ -50,8 +50,6 @@ class DocIndex:
     doc_ids: list[str]
     chunks: list[DocChunk]
     chunk_bm25: BM25Index
-    doc_bm25: BM25Index
-    doc_id_to_idx: dict[str, int]
 
 
 def _extract_date_info(lines: list[str]) -> str:
@@ -147,12 +145,19 @@ def _split_doc_into_chunks(entry: DocEntry) -> list[DocChunk]:
     return chunks
 
 
+def _contextual_chunk_text(chunk: DocChunk) -> str:
+    """Concatenate document title, section heading, and section content for contextual BM25 indexing."""
+    parts = [chunk.title]
+    if chunk.heading and not chunk.raw_text.startswith(chunk.heading):
+        parts.append(chunk.heading)
+    parts.append(chunk.raw_text)
+    return "\n".join(p for p in parts if p)
+
+
 def build_doc_index(docs: list[dict]) -> DocIndex:
-    """Build a hybrid section-chunk + whole-document BM25 index over ``docs``."""
+    """Build a contextual section-chunked BM25 index over ``docs``."""
     docs_by_id: dict[str, DocEntry] = {}
     doc_ids: list[str] = []
-    doc_texts: list[str] = []
-    doc_id_to_idx: dict[str, int] = {}
     chunks: list[DocChunk] = []
 
     for d in docs:
@@ -168,21 +173,16 @@ def build_doc_index(docs: list[dict]) -> DocIndex:
             text=text,
             lines=lines,
         )
-        doc_id_to_idx[doc_id] = len(doc_ids)
         doc_ids.append(doc_id)
         docs_by_id[doc_id] = entry
-        doc_texts.append(text)
         chunks.extend(_split_doc_into_chunks(entry))
 
-    chunk_bm25 = build_bm25_index([c.raw_text for c in chunks])
-    doc_bm25 = build_bm25_index(doc_texts)
+    chunk_bm25 = build_bm25_index([_contextual_chunk_text(c) for c in chunks])
     return DocIndex(
         docs_by_id=docs_by_id,
         doc_ids=doc_ids,
         chunks=chunks,
         chunk_bm25=chunk_bm25,
-        doc_bm25=doc_bm25,
-        doc_id_to_idx=doc_id_to_idx,
     )
 
 
@@ -279,26 +279,12 @@ def search_docs_index(index: DocIndex, query: str, k: int = 5) -> list[SearchRes
     if not chunk_hits:
         return []
 
-    doc_hits = dict(search_bm25(index.doc_bm25, query, k=len(index.doc_ids)))
-
-    # Combine section-chunk BM25 score with a modest whole-document BM25 bonus
-    # so sections inside documents whose title/body also match other query words rank higher.
-    scored_chunks: list[tuple[float, int]] = []
-    for chunk_idx, c_score in chunk_hits:
-        chunk = index.chunks[chunk_idx]
-        d_idx = index.doc_id_to_idx[chunk.doc_id]
-        d_score = doc_hits.get(d_idx, 0.0)
-        combined = c_score + 0.25 * d_score
-        scored_chunks.append((combined, chunk_idx))
-
-    scored_chunks.sort(key=lambda pair: (-pair[0], pair[1]))
-
     idf_map = getattr(index.chunk_bm25, "idf", {})
     results: list[SearchResult] = []
     per_doc_counts: dict[str, int] = {}
     deferred: list[int] = []
 
-    for _, chunk_idx in scored_chunks:
+    for chunk_idx, _ in chunk_hits:
         chunk = index.chunks[chunk_idx]
         cnt = per_doc_counts.get(chunk.doc_id, 0)
         if cnt >= MAX_CHUNKS_PER_DOC:
