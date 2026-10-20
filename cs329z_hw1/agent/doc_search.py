@@ -15,7 +15,6 @@ from cs329z_hw1.types import DocWindow, SearchResult
 
 SNIPPET_TARGET_TOKENS = 148  # safely within SNIPPET_MAX_TOKENS = 150
 WINDOW_TARGET_TOKENS = 1000  # safely below WINDOW_MAX_TOKENS = 1500 and fits ~5 reads in 6,000-token budget
-MAX_CHUNKS_PER_DOC = 2
 
 _DATE_HEADER_RE = re.compile(
     r"^(?:Effective|Posted|Updated|Last updated|Date|As of)\s*:\s*(.+)$",
@@ -147,7 +146,9 @@ def _split_doc_into_chunks(entry: DocEntry) -> list[DocChunk]:
 
 def _contextual_chunk_text(chunk: DocChunk) -> str:
     """Concatenate document title, section heading, and section content for contextual BM25 indexing."""
-    parts = [chunk.title]
+    parts: list[str] = []
+    if chunk.start_line > 1 and chunk.title:
+        parts.append(chunk.title)
     if chunk.heading and not chunk.raw_text.startswith(chunk.heading):
         parts.append(chunk.heading)
     parts.append(chunk.raw_text)
@@ -223,8 +224,8 @@ def _extract_snippet_from_chunk(
             if set(tokenize(w)) & query_terms:
                 match_word_idx = w_idx
                 break
-        lo_w = max(0, match_word_idx - 10)
-        hi_w = min(len(words), lo_w + 20)
+        lo_w = match_word_idx
+        hi_w = min(len(words), match_word_idx + 1)
         while hi_w < len(words) and count_tokens(" ".join(words[lo_w : hi_w + 1])) <= SNIPPET_TARGET_TOKENS:
             hi_w += 1
         while lo_w > 0 and count_tokens(" ".join(words[lo_w - 1 : hi_w])) <= SNIPPET_TARGET_TOKENS:
@@ -281,16 +282,13 @@ def search_docs_index(index: DocIndex, query: str, k: int = 5) -> list[SearchRes
 
     idf_map = getattr(index.chunk_bm25, "idf", {})
     results: list[SearchResult] = []
-    per_doc_counts: dict[str, int] = {}
-    deferred: list[int] = []
 
     for chunk_idx, _ in chunk_hits:
         chunk = index.chunks[chunk_idx]
-        cnt = per_doc_counts.get(chunk.doc_id, 0)
-        if cnt >= MAX_CHUNKS_PER_DOC:
-            deferred.append(chunk_idx)
+        # Require at least one query token to appear in the chunk's own lines
+        # (so a section is never returned solely because its prepended title matched).
+        if not (set(tokenize(chunk.raw_text)) & query_terms):
             continue
-        per_doc_counts[chunk.doc_id] = cnt + 1
         snippet, s_line, e_line = _extract_snippet_from_chunk(chunk, query_terms, idf_map)
         doc_entry = index.docs_by_id[chunk.doc_id]
         res: dict[str, Any] = {
@@ -307,27 +305,6 @@ def search_docs_index(index: DocIndex, query: str, k: int = 5) -> list[SearchRes
         results.append(res)  # type: ignore[arg-type]
         if len(results) >= k:
             break
-
-    # If fewer than k results were found due to the per-doc cap, fill from deferred matching chunks
-    if len(results) < k and deferred:
-        for chunk_idx in deferred:
-            chunk = index.chunks[chunk_idx]
-            snippet, s_line, e_line = _extract_snippet_from_chunk(chunk, query_terms, idf_map)
-            doc_entry = index.docs_by_id[chunk.doc_id]
-            res = {
-                "doc_id": chunk.doc_id,
-                "title": chunk.title,
-                "snippet": snippet,
-                "start_line": s_line,
-                "end_line": e_line,
-                "section_start_line": chunk.start_line,
-                "section_end_line": chunk.end_line,
-                "total_lines": len(doc_entry.lines),
-                "date": chunk.date_info,
-            }
-            results.append(res)  # type: ignore[arg-type]
-            if len(results) >= k:
-                break
 
     return results
 
