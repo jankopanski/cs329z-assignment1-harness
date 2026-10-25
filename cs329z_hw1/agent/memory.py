@@ -1,4 +1,7 @@
-"""Problem 12: Persistent cross-session user memory (Tiered Core Memory + BM25/Stem Recall + Conflict Resolution)."""
+"""Problem 12: Persistent cross-session user memory.
+
+Preloaded core memory (system prompt) + BM25 recall + aux_lm conflict resolution (Mem0 pattern).
+"""
 
 from __future__ import annotations
 
@@ -7,27 +10,24 @@ from pathlib import Path
 import re
 from typing import Any, Optional
 
-from cs329z_hw1.pipelines.bm25 import build_bm25_index, search_bm25, tokenize
+from cs329z_hw1.pipelines.bm25 import build_bm25_index, search_bm25
+from cs329z_hw1.types import LMCallable
 
 MEMORY_FILENAME = "memories.json"
+RECALL_TOP_K = 5
+CANDIDATE_TOP_K = 5
 
-_STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "does", "for", "from",
-    "has", "have", "i", "in", "is", "it", "me", "my", "of", "on", "or",
-    "that", "the", "their", "them", "they", "this", "to", "user", "users",
-    "was", "what", "when", "where", "which", "who", "whom", "with",
-}
+MEMORY_UPDATE_SYSTEM_PROMPT = (
+    "You maintain a user's long-term memory store. You are given existing memories (each with an id) "
+    "that may relate to a new fact. Decide how to store the new fact and reply with exactly one line:\n"
+    "ADD - the new fact is about something the existing memories do not cover.\n"
+    "UPDATE <id>: <fact> - the new fact corrects, changes, or refines memory <id>. Write one self-contained "
+    "replacement fact that keeps only the current, correct information and drops superseded values.\n"
+    "NOOP - the new fact is already fully captured by an existing memory.\n"
+    "Preserve exact literals verbatim (numbers, codes, names, dates)."
+)
 
-# Matches trailing negative/correction clauses such as ", not 30918", " (not 30918)", " instead of 30918".
-_NEGATION_CLAUSE_RE = re.compile(
-    r"(?:,\s*|\s+\(|\s+)(?:not|instead\s+of|rather\s+than|corrected\s+from|previously)\s+([A-Za-z0-9_-]+)\)?\.?$",
-    re.IGNORECASE,
-)
-_INLINE_NOT_RE = re.compile(
-    r"\b(?:not|instead\s+of|rather\s+than|corrected\s+from)\s+([A-Za-z0-9_-]+)\b",
-    re.IGNORECASE,
-)
-_SUBJECT_SPLIT_RE = re.compile(r"\b(?:is|are|was|equals)\b|[:=]", re.IGNORECASE)
+_UPDATE_RE = re.compile(r"^UPDATE\s+\[?(\d+)\]?\s*:\s*(.+)$", re.IGNORECASE)
 
 
 def _memory_file(memory_dir: Path) -> Path:
@@ -51,7 +51,7 @@ def load_memories(memory_dir: Optional[Path]) -> list[dict[str, Any]]:
 
 
 def _save_memories(memory_dir: Path, entries: list[dict[str, Any]]) -> None:
-    """Persist ``entries`` to ``<memory_dir>/memories.json``."""
+    """Persist ``entries`` to ``<memory_dir>/memories.json`` (ids renumbered 1..n)."""
     folder = Path(memory_dir)
     folder.mkdir(parents=True, exist_ok=True)
     for idx, entry in enumerate(entries, start=1):
@@ -62,112 +62,88 @@ def _save_memories(memory_dir: Path, entries: list[dict[str, Any]]) -> None:
     )
 
 
-def _extract_negated_tokens(fact: str) -> set[str]:
-    """Extract explicitly negated tokens (e.g. 'not 30918', 'instead of 30918')."""
-    cleaned = " ".join(fact.strip().split())
-    negated = {m.lower() for m in _INLINE_NOT_RE.findall(cleaned)}
-    m_tail = _NEGATION_CLAUSE_RE.search(cleaned)
-    if m_tail is not None:
-        negated.add(m_tail.group(1).lower())
-    return negated
+def _search_facts(entries: list[dict[str, Any]], query: str, k: int) -> list[dict[str, Any]]:
+    """Return up to ``k`` stored entries ranked by BM25 against ``query``."""
+    if not entries:
+        return []
+    index = build_bm25_index([entry["fact"] for entry in entries])
+    return [entries[doc_idx] for doc_idx, _ in search_bm25(index, query, k=k)]
 
 
-def _strip_superseded_negation_clause(fact: str, superseded_tokens: set[str]) -> str:
-    """Strip a trailing ', not <old>' / '(corrected from <old>)' clause when <old> was in a superseded memory."""
-    cleaned = " ".join(fact.strip().split())
-    m_tail = _NEGATION_CLAUSE_RE.search(cleaned)
-    if m_tail is not None and m_tail.group(1).lower() in superseded_tokens:
-        prefix = cleaned[: m_tail.start()].rstrip(" ,;(")
-        if prefix:
-            return prefix + ("." if fact.strip().endswith(".") and not prefix.endswith(".") else "")
-    return cleaned
+def _parse_decision(reply: str, candidate_ids: set[int]) -> tuple[str, Optional[int], Optional[str]]:
+    """Parse aux_lm's one-line decision into (action, target_id, replacement_fact).
+
+    Anything unparseable falls back to ("add", None, None) so a fact is never lost.
+    """
+    first_line = next((ln.strip().strip("`*").strip() for ln in reply.splitlines() if ln.strip()), "")
+    upper = first_line.upper()
+    if upper == "NOOP":
+        return "noop", None, None
+    m = _UPDATE_RE.match(first_line)
+    if m is not None:
+        target_id = int(m.group(1))
+        replacement = m.group(2).strip()
+        if target_id in candidate_ids and replacement:
+            return "update", target_id, replacement
+    return "add", None, None
 
 
-def _extract_subject_key(fact: str) -> Optional[str]:
-    """Extract a normalized attribute subject key before 'is'/':' (e.g. 'employee number', 'cost center')."""
-    parts = _SUBJECT_SPLIT_RE.split(fact, maxsplit=1)
-    if len(parts) < 2:
-        return None
-    subj_tokens = [t for t in tokenize(parts[0]) if t not in _STOPWORDS]
-    if not subj_tokens or len(subj_tokens) > 5:
-        return None
-    return " ".join(subj_tokens)
+def _decide_with_aux_lm(
+    candidates: list[dict[str, Any]],
+    new_fact: str,
+    aux_lm: Optional[LMCallable],
+) -> tuple[str, Optional[int], Optional[str]]:
+    """Ask aux_lm whether ``new_fact`` should be added, update a candidate, or be skipped."""
+    if aux_lm is None:
+        return "add", None, None
+    existing = "\n".join(f"[{entry['id']}] {entry['fact']}" for entry in candidates)
+    try:
+        reply = aux_lm(
+            [
+                {"role": "system", "content": MEMORY_UPDATE_SYSTEM_PROMPT},
+                {"role": "user", "content": f"Existing memories:\n{existing}\n\nNew fact: {new_fact}"},
+            ]
+        )
+    except Exception:
+        return "add", None, None
+    return _parse_decision(reply or "", {entry["id"] for entry in candidates})
 
 
-def _should_override_existing(
-    existing_fact: str,
-    new_fact_cleaned: str,
-    negated_tokens: set[str],
-) -> bool:
-    """Return True if ``new_fact_cleaned`` corrects or supersedes ``existing_fact``."""
-    existing_tokens = set(tokenize(existing_fact))
-    if negated_tokens and (existing_tokens & negated_tokens):
-        return True
-
-    old_subj = _extract_subject_key(existing_fact)
-    new_subj = _extract_subject_key(new_fact_cleaned)
-    if old_subj is not None and new_subj is not None and old_subj == new_subj:
-        return True
-
-    return False
-
-
-def remember_fact(memory_dir: Optional[Path], fact: str) -> str:
-    """Store or update one fact in ``<memory_dir>/memories.json``."""
+def remember_fact(memory_dir: Optional[Path], fact: str, aux_lm: Optional[LMCallable] = None) -> str:
+    """Store one fact in ``<memory_dir>/memories.json``, resolving conflicts with related memories via aux_lm."""
     if memory_dir is None:
         raise RuntimeError("Persistent memory is not configured for this session (memory_dir is None).")
 
-    normalized_fact = " ".join(fact.strip().split())
-    if not normalized_fact:
+    new_fact = " ".join(fact.strip().split())
+    if not new_fact:
         return "Ignored empty fact."
 
-    negated_tokens = _extract_negated_tokens(normalized_fact)
     entries = load_memories(memory_dir)
-    kept_entries: list[dict[str, Any]] = []
-    replaced = False
+    if any(entry["fact"].strip().lower() == new_fact.lower() for entry in entries):
+        return f"Already in memory: {new_fact}"
 
-    for entry in entries:
-        old_fact = entry.get("fact", "")
-        if old_fact.strip().lower() == normalized_fact.lower():
-            return f"Stored in memory: {normalized_fact}"
-        if _should_override_existing(old_fact, normalized_fact, negated_tokens):
-            if not replaced:
-                old_tokens = set(tokenize(old_fact))
-                cleaned_replacement = _strip_superseded_negation_clause(normalized_fact, old_tokens)
-                kept_entries.append({"id": entry.get("id", 1), "fact": cleaned_replacement})
-                normalized_fact = cleaned_replacement
-                replaced = True
-            continue
-        kept_entries.append(entry)
+    candidates = _search_facts(entries, new_fact, CANDIDATE_TOP_K)
+    action, target_id, replacement = (
+        _decide_with_aux_lm(candidates, new_fact, aux_lm) if candidates else ("add", None, None)
+    )
 
-    if not replaced:
-        kept_entries.append({"id": len(kept_entries) + 1, "fact": normalized_fact})
-
-    _save_memories(memory_dir, kept_entries)
-    return f"Stored in memory: {normalized_fact}"
-
-
-def _stem_overlap_score(query: str, fact_text: str) -> float:
-    """Compute a lightweight morphological/prefix overlap bonus between ``query`` and ``fact_text``."""
-    q_tokens = [t for t in tokenize(query) if t not in _STOPWORDS]
-    f_tokens = [t for t in tokenize(fact_text) if t not in _STOPWORDS]
-    if not q_tokens or not f_tokens:
-        return 0.0
-
-    score = 0.0
-    for qt in q_tokens:
-        for ft in f_tokens:
-            if qt == ft:
-                score += 1.0
+    if action == "noop":
+        return f"Already in memory: {new_fact}"
+    if action == "update" and target_id is not None and replacement is not None:
+        for entry in entries:
+            if entry["id"] == target_id:
+                entry["fact"] = replacement
                 break
-            if len(qt) >= 4 and len(ft) >= 4 and (qt.startswith(ft[:4]) or ft.startswith(qt[:4])):
-                score += 0.6
-                break
-    return score
+        _save_memories(memory_dir, entries)
+        return f"Updated memory: {replacement}"
+
+    entries.append({"id": len(entries) + 1, "fact": new_fact})
+    _save_memories(memory_dir, entries)
+    return f"Stored in memory: {new_fact}"
 
 
 def recall_facts(memory_dir: Optional[Path], query: str) -> str:
-    """Search stored facts in ``<memory_dir>/memories.json`` using BM25 + stem overlap."""
+    """Search stored facts in ``<memory_dir>/memories.json`` with BM25."""
     if memory_dir is None:
         return "No memories stored (memory_dir is not configured)."
 
@@ -175,27 +151,10 @@ def recall_facts(memory_dir: Optional[Path], query: str) -> str:
     if not entries:
         return "No matching memories found (the memory store is currently empty)."
 
-    facts = [e["fact"] for e in entries]
-    bm25_idx = build_bm25_index(facts)
-    bm25_hits = dict(search_bm25(bm25_idx, query, k=len(facts)))
-
-    scored: list[tuple[float, int, str]] = []
-    for doc_idx, fact_text in enumerate(facts):
-        total_score = bm25_hits.get(doc_idx, 0.0) + _stem_overlap_score(query, fact_text)
-        if total_score > 0.0:
-            scored.append((total_score, doc_idx, fact_text))
-
-    if scored:
-        scored.sort(key=lambda item: (-item[0], item[1]))
-        matched_lines = [f"- {text}" for _, _, text in scored]
-        return "Recalled memories:\n" + "\n".join(matched_lines)
-
-    # Fallback when the personal store is small (<= 10 facts) and the query is general (e.g. "profile" or "user"):
-    if len(facts) <= 10:
-        all_lines = [f"- {text}" for text in facts]
-        return "No exact keyword match; all stored user memories:\n" + "\n".join(all_lines)
-
-    return f"No memories matched query: {query!r}."
+    hits = _search_facts(entries, query, RECALL_TOP_K)
+    if not hits:
+        return f"No memories matched query: {query!r}."
+    return "Recalled memories:\n" + "\n".join(f"- {entry['fact']}" for entry in hits)
 
 
 def format_preloaded_memories(memory_dir: Optional[Path], max_facts: int = 20) -> str:

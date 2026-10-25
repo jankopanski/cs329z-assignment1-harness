@@ -125,9 +125,9 @@ def tool_run_terminal(cmd: str, config: AgentConfig) -> ToolResult:
     return execute_terminal_tool(cmd, config)
 
 
-def tool_remember(fact: str, config: AgentConfig) -> str:
-    """Store or update one user fact in persistent memory."""
-    return remember_fact(config.memory_dir, fact)
+def tool_remember(fact: str, config: AgentConfig, aux_lm: LMCallable) -> str:
+    """Store or update one user fact in persistent memory (aux_lm resolves conflicts)."""
+    return remember_fact(config.memory_dir, fact, aux_lm)
 
 
 def tool_recall(query: str, config: AgentConfig) -> str:
@@ -210,7 +210,7 @@ def make_cardinal_tool_map(
             "cost center, or terminology definition (e.g. what the user means by 'the spec') to persistent "
             "memory across sessions. Call this tool immediately whenever the user shares a personal detail or "
             "preference for future reference, or corrects an earlier fact.",
-            memory_remember if memory_remember is not None else (lambda fact: tool_remember(fact, config)),
+            memory_remember if memory_remember is not None else (lambda fact: tool_remember(fact, config, aux_lm)),
         ),
         "recall": cardinal_spec(
             "recall",
