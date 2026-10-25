@@ -27,6 +27,7 @@ MEMORY_UPDATE_SYSTEM_PROMPT = (
     "replacement fact that keeps only the current, correct information and drops superseded values.\n"
     "DELETE <id> - memory <id> is obsolete or contradicted by the new fact and should be removed "
     "(for example, a duplicate of the memory you UPDATE, or a fact the user retracted).\n"
+    "If only part of a memory is obsolete, use UPDATE to keep the still-valid part instead of DELETE.\n"
     "NOOP - the new fact is already fully captured by an existing memory.\n"
     "Valid replies: a single ADD line; a single NOOP line; one UPDATE line plus optional DELETE lines; "
     "or only DELETE lines. Preserve exact literals verbatim (numbers, codes, names, dates)."

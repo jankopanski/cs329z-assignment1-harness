@@ -159,7 +159,8 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
      - Skip exact duplicates → retrieve up to 5 related stored facts with `search_bm25` → if none, append with no LLM call → otherwise one `aux_lm` call (`MEMORY_UPDATE_SYSTEM_PROMPT`) replies with one action per line: `ADD`, `UPDATE <id>: <fact>`, `DELETE <id>`, or `NOOP`. On `UPDATE`, aux_lm writes the replacement text so superseded values (e.g. the mistyped `30918`) are dropped and never preloaded into session 2.
      - **DELETE (Option B, hard delete; my decision after reviewing options):** Not required by the handout. Added so one correction can fix two stored copies of the same fact (`UPDATE 2: ...` + `DELETE 3`) and so pure retractions work (only `DELETE` lines, and the new fact is not stored). Valid replies: single `ADD`, single `NOOP`, one `UPDATE` + optional `DELETE`s, or only `DELETE`s.
      - **Safety rule:** malformed line, invalid combination (e.g. `ADD` + `UPDATE`, `NOOP` + `DELETE`, two `UPDATE`s), or an id that wasn't a shown candidate → whole reply rejected → `ADD` fallback. Nothing is ever deleted on ambiguous output. `canned_aux` in deterministic tests always hits this fallback.
-     - Strictness note: `NOOP - already stored` (keyword plus explanation) counts as malformed → `ADD` fallback (stores a near-duplicate rather than risk misreading).
+      - Strictness note: `NOOP - already stored` (keyword plus explanation) counts as malformed → `ADD` fallback (stores a near-duplicate rather than risk misreading).
+      - **Partial-delete fix (prompt sentence after `DELETE`):** "If only part of a memory is obsolete, use UPDATE to keep the still-valid part instead of DELETE." Before: retracting the team deleted "The user works on the Firmware team in Boulder." and lost the location. After (live): `UPDATE` → "The user works in Boulder."; a pure "Forget my employee number." still deleted both stored copies.
      - **Bug that motivated it:** the earlier regex version (`not X` → delete any memory containing `X`) deleted `"The user works on the Firmware team in Boulder."` when storing `"The user is not on call this week."`, because the tokenizer keeps the word `on`. We replaced all the regex heuristics with the aux_lm decision.
      - Live check: correction → `UPDATE` ("The user's employee number is 31908."), restated team → `NOOP`, unrelated date preference → `ADD`.
   3. **Plain BM25 `recall_facts`:**
@@ -172,6 +173,10 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
      - **MemoryArena (Slide 91) & LongMemEval-v2 (Slide 85) → simple storage.** Simple file stores with lexical search beat complex memory controllers, which justifies plain JSON + BM25 over a vector DB or knowledge graph.
      - **PersonaMem (Slide 79) → why UPDATE/DELETE.** Tracking how user facts change and replacing stale ones (Mem0's strength there) is why the store is not append-only; motivated by persona 17 (corrected employee number), where giving the stale number fails the rubric.
      - **Prompt-cache principle (Lectures 2 & 6) → when to preload.** Snapshot once in `AgentSession.__init__` at the end of the system prompt, so the system prompt never changes mid-session.
+  5. **Final decisions on the remaining open choices (my calls):**
+     - **Write timing: agent-only `remember`.** Kept simple because the live test already passes 3/3. Rejected: harness extraction after each send (Mem0's extraction phase), which the handout allows. Trade-off to state in the memo: if the agent doesn't call `remember` (e.g. a fact mentioned casually), nothing is stored.
+     - **Company-specific wording kept** in the `remember`/`recall` descriptions and the preload block (*employee number*, *cost center*, *'the spec'*). Reason: Cardinal is an agent for one concrete company, so naming the kinds of facts its employees share is legitimate domain tuning, not a generic-agent requirement.
+     - **Partial-delete prompt fix: adopted** (see item 2).
 
 ---
 
