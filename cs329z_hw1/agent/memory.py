@@ -5,6 +5,7 @@ Preloaded core memory (system prompt) + BM25 recall + aux_lm conflict resolution
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
@@ -19,15 +20,36 @@ CANDIDATE_TOP_K = 5
 
 MEMORY_UPDATE_SYSTEM_PROMPT = (
     "You maintain a user's long-term memory store. You are given existing memories (each with an id) "
-    "that may relate to a new fact. Decide how to store the new fact and reply with exactly one line:\n"
+    "that may relate to a new fact. Decide how to store the new fact. Reply with one action per line, "
+    "using only these actions:\n"
     "ADD - the new fact is about something the existing memories do not cover.\n"
     "UPDATE <id>: <fact> - the new fact corrects, changes, or refines memory <id>. Write one self-contained "
     "replacement fact that keeps only the current, correct information and drops superseded values.\n"
+    "DELETE <id> - memory <id> is obsolete or contradicted by the new fact and should be removed "
+    "(for example, a duplicate of the memory you UPDATE, or a fact the user retracted).\n"
     "NOOP - the new fact is already fully captured by an existing memory.\n"
-    "Preserve exact literals verbatim (numbers, codes, names, dates)."
+    "Valid replies: a single ADD line; a single NOOP line; one UPDATE line plus optional DELETE lines; "
+    "or only DELETE lines. Preserve exact literals verbatim (numbers, codes, names, dates)."
 )
 
+_ACTION_KEYWORD_RE = re.compile(r"^(ADD|NOOP|UPDATE|DELETE)\b", re.IGNORECASE)
+_ADD_RE = re.compile(r"^ADD$", re.IGNORECASE)
+_NOOP_RE = re.compile(r"^NOOP$", re.IGNORECASE)
 _UPDATE_RE = re.compile(r"^UPDATE\s+\[?(\d+)\]?\s*:\s*(.+)$", re.IGNORECASE)
+_DELETE_RE = re.compile(r"^DELETE\s+\[?(\d+)\]?$", re.IGNORECASE)
+
+
+@dataclass
+class MemoryDecision:
+    """aux_lm's validated decision for one remember() call."""
+
+    action: str  # "add" | "noop" | "update" | "delete"
+    update_id: Optional[int] = None
+    update_fact: Optional[str] = None
+    delete_ids: list[int] = field(default_factory=list)
+
+
+_ADD_FALLBACK = MemoryDecision(action="add")
 
 
 def _memory_file(memory_dir: Path) -> Path:
@@ -70,32 +92,57 @@ def _search_facts(entries: list[dict[str, Any]], query: str, k: int) -> list[dic
     return [entries[doc_idx] for doc_idx, _ in search_bm25(index, query, k=k)]
 
 
-def _parse_decision(reply: str, candidate_ids: set[int]) -> tuple[str, Optional[int], Optional[str]]:
-    """Parse aux_lm's one-line decision into (action, target_id, replacement_fact).
+def _parse_decision(reply: str, candidate_ids: set[int]) -> MemoryDecision:
+    """Parse and validate aux_lm's reply into a MemoryDecision.
 
-    Anything unparseable falls back to ("add", None, None) so a fact is never lost.
+    Lines that do not start with an action keyword are ignored. If the action lines break the
+    grammar (malformed line, invalid combination, or an id outside ``candidate_ids``), the reply is
+    rejected and we fall back to ADD: a fact is never lost and nothing is deleted on ambiguous output.
     """
-    first_line = next((ln.strip().strip("`*").strip() for ln in reply.splitlines() if ln.strip()), "")
-    upper = first_line.upper()
-    if upper == "NOOP":
-        return "noop", None, None
-    m = _UPDATE_RE.match(first_line)
-    if m is not None:
-        target_id = int(m.group(1))
-        replacement = m.group(2).strip()
-        if target_id in candidate_ids and replacement:
-            return "update", target_id, replacement
-    return "add", None, None
+    adds = noops = 0
+    updates: list[tuple[int, str]] = []
+    deletes: list[int] = []
+    for raw_line in reply.splitlines():
+        line = raw_line.strip().strip("`*").strip()
+        if not line or _ACTION_KEYWORD_RE.match(line) is None:
+            continue
+        if _ADD_RE.match(line):
+            adds += 1
+        elif _NOOP_RE.match(line):
+            noops += 1
+        elif (m := _UPDATE_RE.match(line)) is not None and m.group(2).strip():
+            updates.append((int(m.group(1)), m.group(2).strip()))
+        elif (m := _DELETE_RE.match(line)) is not None:
+            deletes.append(int(m.group(1)))
+        else:
+            return _ADD_FALLBACK
+
+    referenced_ids = [uid for uid, _ in updates] + deletes
+    if any(ref_id not in candidate_ids for ref_id in referenced_ids):
+        return _ADD_FALLBACK
+
+    total = adds + noops + len(updates) + len(deletes)
+    if adds == 1 and total == 1:
+        return MemoryDecision(action="add")
+    if noops == 1 and total == 1:
+        return MemoryDecision(action="noop")
+    if len(updates) == 1 and adds == 0 and noops == 0:
+        update_id, update_fact = updates[0]
+        extra_deletes = sorted({d for d in deletes if d != update_id})
+        return MemoryDecision(action="update", update_id=update_id, update_fact=update_fact, delete_ids=extra_deletes)
+    if deletes and not updates and adds == 0 and noops == 0:
+        return MemoryDecision(action="delete", delete_ids=sorted(set(deletes)))
+    return _ADD_FALLBACK
 
 
 def _decide_with_aux_lm(
     candidates: list[dict[str, Any]],
     new_fact: str,
     aux_lm: Optional[LMCallable],
-) -> tuple[str, Optional[int], Optional[str]]:
-    """Ask aux_lm whether ``new_fact`` should be added, update a candidate, or be skipped."""
+) -> MemoryDecision:
+    """Ask aux_lm how ``new_fact`` relates to the candidate memories."""
     if aux_lm is None:
-        return "add", None, None
+        return _ADD_FALLBACK
     existing = "\n".join(f"[{entry['id']}] {entry['fact']}" for entry in candidates)
     try:
         reply = aux_lm(
@@ -105,7 +152,7 @@ def _decide_with_aux_lm(
             ]
         )
     except Exception:
-        return "add", None, None
+        return _ADD_FALLBACK
     return _parse_decision(reply or "", {entry["id"] for entry in candidates})
 
 
@@ -123,23 +170,34 @@ def remember_fact(memory_dir: Optional[Path], fact: str, aux_lm: Optional[LMCall
         return f"Already in memory: {new_fact}"
 
     candidates = _search_facts(entries, new_fact, CANDIDATE_TOP_K)
-    action, target_id, replacement = (
-        _decide_with_aux_lm(candidates, new_fact, aux_lm) if candidates else ("add", None, None)
-    )
+    decision = _decide_with_aux_lm(candidates, new_fact, aux_lm) if candidates else _ADD_FALLBACK
 
-    if action == "noop":
+    if decision.action == "noop":
         return f"Already in memory: {new_fact}"
-    if action == "update" and target_id is not None and replacement is not None:
-        for entry in entries:
-            if entry["id"] == target_id:
-                entry["fact"] = replacement
-                break
-        _save_memories(memory_dir, entries)
-        return f"Updated memory: {replacement}"
 
-    entries.append({"id": len(entries) + 1, "fact": new_fact})
-    _save_memories(memory_dir, entries)
-    return f"Stored in memory: {new_fact}"
+    if decision.action == "add":
+        entries.append({"id": len(entries) + 1, "fact": new_fact})
+        _save_memories(memory_dir, entries)
+        return f"Stored in memory: {new_fact}"
+
+    # "update" and "delete": hard-delete the listed memories; "update" also rewrites one in place.
+    delete_ids = set(decision.delete_ids)
+    removed = [entry["fact"] for entry in entries if entry["id"] in delete_ids]
+    kept: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry["id"] in delete_ids:
+            continue
+        if decision.action == "update" and entry["id"] == decision.update_id:
+            entry["fact"] = decision.update_fact
+        kept.append(entry)
+    _save_memories(memory_dir, kept)
+
+    if decision.action == "delete":
+        return "Removed from memory: " + "; ".join(removed)
+    result = f"Updated memory: {decision.update_fact}"
+    if removed:
+        result += "; removed: " + "; ".join(removed)
+    return result
 
 
 def recall_facts(memory_dir: Optional[Path], query: str) -> str:
