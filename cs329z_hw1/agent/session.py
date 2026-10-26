@@ -37,7 +37,7 @@ _FINAL_ANSWER_TAG_RE = re.compile(r"\[/?FINAL_ANSWER\]")
 # Matches short first-person future-tense promises or offers to invoke a tool or search
 # when the model accidentally stops before emitting [TOOL_CALL]...[/TOOL_CALL].
 _ACTION_PROMISE_RE = re.compile(
-    r"\b(?:I'll|I\s+will|I\s+am\s+going\s+to|I'm\s+going\s+to|Let\s+me|Let's|I\s+can)\s+"
+    r"\b(?:I['’]ll|I\s+will|I\s+am\s+going\s+to|I['’]m\s+going\s+to|Let\s+me|Let['’]s|I\s+can)\s+"
     r"(?:now\s+|first\s+|quickly\s+|just\s+|also\s+)?"
     r"(?:look\b|search\b|check\b|run\b|call\b|read\b|query\b|find\b|fetch\b|use\b|inspect\b|execute\b)",
     re.IGNORECASE,

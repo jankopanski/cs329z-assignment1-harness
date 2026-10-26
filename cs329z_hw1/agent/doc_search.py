@@ -379,12 +379,13 @@ def format_search_docs_output(query: str, k: int = 5, index: Optional[Any] = Non
         "Note: search_docs returns ONLY a short excerpt (lines start_line..end_line of total_lines), "
         "NOT the full section or document.\n"
         "- If a matching document or newer announcement/memo does not show the complete answer in the "
-        "short snippet below, you MUST call read_doc(doc_id=..., start_line=...) (use start_line=1 for "
+        "short snippet above, you MUST call read_doc(doc_id=..., start_line=...) (use start_line=1 for "
         "short announcements/memos, or the snippet's start_line for longer documents) to read the full section.\n"
         "- When two documents, memos, or announcements cover the same topic and disagree, the one with "
         "the later effective/posted date supersedes the earlier one."
     )
-    blocks: list[str] = [header]
+    # Results first, note last: the sim_eval judge sees only the first 300 characters of each tool result.
+    blocks: list[str] = []
     for rank, item in enumerate(results, start=1):
         date_part = f" | {item['date']}" if item.get("date") else ""
         loc_part = ""
@@ -406,6 +407,7 @@ def format_search_docs_output(query: str, k: int = 5, index: Optional[Any] = Non
             f"[{rank}] doc_id={item['doc_id']} | title={item['title']}{date_part}{loc_part}\n"
             f"Snippet:\n{item['snippet']}{trunc_note}"
         )
+    blocks.append(header)
     return "\n\n".join(blocks)
 
 
