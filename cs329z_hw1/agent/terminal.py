@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import itertools
+import hashlib
 import os
 from pathlib import Path
 from typing import Optional
@@ -15,19 +15,23 @@ MAX_STREAM_TOKENS = 1000
 HALF_STREAM_TOKENS = MAX_STREAM_TOKENS // 2
 SPILL_DIR = Path("/tmp/cardinal")
 
-_cmd_counter = itertools.count(1)
+def _content_hash(text: str) -> str:
+    """Short hash of ``text``: the same output always gets the same file name (stable across runs, cache-friendly),
+    and different outputs never share one (safe when conversations run concurrently)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def _write_spill_file(text: str, cmd_id: int, stream_name: str) -> Optional[Path]:
-    """Write full untruncated stream output to /tmp/cardinal/ so the agent can inspect it."""
+def _write_spill_file(text: str, stream_name: str) -> Optional[Path]:
+    """Write full untruncated stream output to /tmp/cardinal/cmd_<content hash>_<stream>.log."""
     for candidate_dir in (
         SPILL_DIR,
         Path(f"/tmp/cardinal_{os.getuid() if hasattr(os, 'getuid') else os.getpid()}"),
     ):
         try:
             candidate_dir.mkdir(parents=True, exist_ok=True)
-            path = candidate_dir / f"cmd_{cmd_id:04d}_{stream_name}.log"
-            path.write_text(text, encoding="utf-8")
+            path = candidate_dir / f"cmd_{_content_hash(text)}_{stream_name}.log"
+            if not path.exists():  # same name means same content, so an existing file is already correct
+                path.write_text(text, encoding="utf-8")
             return path
         except OSError:
             continue
@@ -44,12 +48,12 @@ def _slice_chars_to_token_budget(text: str, max_tokens: int, from_end: bool = Fa
     return chunk
 
 
-def _truncate_stream(text: str, stream_name: str, cmd_id: int) -> str:
+def _truncate_stream(text: str, stream_name: str) -> str:
     """Return ``text`` in full if <= MAX_STREAM_TOKENS, or Head + Tail + spill-file notice."""
     if not text or count_tokens(text) <= MAX_STREAM_TOKENS:
         return text
 
-    spill_path = _write_spill_file(text, cmd_id, stream_name)
+    spill_path = _write_spill_file(text, stream_name)
     lines = text.splitlines(keepends=True)
     total_lines = len(lines)
     total_chars = len(text)
@@ -104,7 +108,6 @@ def _truncate_stream(text: str, stream_name: str, cmd_id: int) -> str:
 
 def execute_terminal_tool(cmd: str, config: AgentConfig) -> ToolResult:
     """Run ``cmd`` in the course sandbox and format its observation as a ``ToolResult``."""
-    cmd_id = next(_cmd_counter)
     res = sandbox.run_terminal(
         cmd,
         workspace=config.workspace,
@@ -117,8 +120,8 @@ def execute_terminal_tool(cmd: str, config: AgentConfig) -> ToolResult:
             content=f"Command rejected by sandbox: {res.reason}",
         )
 
-    stdout_formatted = _truncate_stream(res.stdout, "stdout", cmd_id)
-    stderr_formatted = _truncate_stream(res.stderr, "stderr", cmd_id)
+    stdout_formatted = _truncate_stream(res.stdout, "stdout")
+    stderr_formatted = _truncate_stream(res.stderr, "stderr")
 
     if res.timed_out:
         reason_line = res.reason or f"Command timed out and was killed after {config.terminal_timeout}s."

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,8 +48,11 @@ class CompactionState:
     cached_aux_summary: str = ""
 
 
-def _write_observation_spill(content: str, event_idx: int, tool_name: str) -> Optional[Path]:
-    """Write a full tool observation to /tmp/cardinal/obs_<idx>_<tool>.log."""
+def _write_observation_spill(content: str, tool_name: str) -> Optional[Path]:
+    """Write a full tool observation to /tmp/cardinal/obs_<content hash>_<tool>.log.
+
+    Naming by content hash keeps the path stable across runs (cache-friendly) and unique per content
+    (concurrent conversations never overwrite each other's files)."""
     safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", tool_name or "tool")
     for candidate_dir in (
         OBS_SPILL_DIR,
@@ -56,8 +60,10 @@ def _write_observation_spill(content: str, event_idx: int, tool_name: str) -> Op
     ):
         try:
             candidate_dir.mkdir(parents=True, exist_ok=True)
-            path = candidate_dir / f"obs_{event_idx:04d}_{safe_name}.log"
-            path.write_text(content, encoding="utf-8")
+            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
+            path = candidate_dir / f"obs_{digest}_{safe_name}.log"
+            if not path.exists():  # same name means same content, so an existing file is already correct
+                path.write_text(content, encoding="utf-8")
             return path
         except OSError:
             continue
@@ -74,7 +80,7 @@ def _ensure_spill_path(
         ev = transcript[event_idx]
         name = ev.get("name", "tool")
         raw_content = ev.get("content", "") or ""
-        spill_path = _write_observation_spill(raw_content, event_idx, name)
+        spill_path = _write_observation_spill(raw_content, name)
         if spill_path is not None:
             state.spill_paths[event_idx] = spill_path
     return state.spill_paths.get(event_idx)
