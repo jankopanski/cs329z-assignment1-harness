@@ -147,8 +147,13 @@ Our persistent memory architecture in [`cs329z_hw1/agent/memory.py`](file:///Use
    - **Rejected alternative — regex heuristics for overrides:** An earlier version detected corrections with regexes (`not X` → delete any memory containing `X`; same text before `is` → replace). It deleted unrelated facts: `"The user is not on call this week."` negated the token `on` and wiped `"The user works on the Firmware team in Boulder."`. Delegating the decision to `aux_lm` replaced all of it.
    - **Who writes (deliberate simplicity):** only the agent, by calling `remember`. The handout allows the harness to write too (e.g. Mem0-style extraction after each send); we skipped it because the agent-only design already passes the live test 3/3. Limitation for the memo: a fact the user mentions without the agent calling `remember` is not stored.
    - **Company-specific tool wording:** the `remember` description names the kinds of facts Cardinal employees share (employee number, cost center, what they mean by "the spec"); acceptable because this is an agent for one concrete company.
-2. **Inspection of `uv run python -m cs329z_hw1.show memory` After `sim_eval`:**
-   - *(Exact per-persona output from `uv run python -m cs329z_hw1.show memory` to be added right after running Problem 15 `sim_eval`)*
+2. **Inspection of `uv run python -m cs329z_hw1.show memory` After `sim_eval`** (run `runs/sim-20261025-210759`, 20/20 passed):
+   - **What is there:** only the 3 memory personas stored anything, one fact each:
+     - `memory-the-spec`: "User is on the Platform team. When they say “the spec,” they mean the GridLens API spec."
+     - `memory-my-team`: "The user is on the Customer Success team and is based in Rotterdam."
+     - `memory-corrected-number`: "User's employee number is 31908." The mistyped `30918` is gone: the correction went through `UPDATE`, so it was never preloaded into session 2.
+   - **Does it make sense?** Yes: each is a durable fact about the user that the next session needs on turn 1 (all three session-2 answers were correct without re-asking). The other 17 stores are empty, which is right: those conversations held task details (a trip, a count), not lasting facts about the user.
+   - **What is missing / could have been useful:** nothing the evaluation needed. Borderline candidates the agent did not store: the `clarify-meal-limit` user's trip being international (task detail, not durable) and the `coding-no-python` user's "no scripts on this data" preference (a durable preference; storing it would have avoided a denial in a later session). The second is a real gap of agent-only writes: preferences expressed through a denial are never remembered.
 
 ### Q8. Your approval policy (Problem 13 (`interactive`)): which calls run without approval in `confirm` mode, and why is that safe?
 Implemented in [`cs329z_hw1/agent/interactive.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/interactive.py) and `AgentSession._run_tool_call` (order per call: validate → approve if needed → execute).
