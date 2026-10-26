@@ -245,9 +245,10 @@ class AgentSession:
                     and tokens_spent < self.config.token_budget
                 )
                 is_scripted = getattr(self.lm, "model", None) == "scripted"
+                # Nudge once if the reply only announces an action, with or without [FINAL_ANSWER] tags
+                # (the model sometimes wraps a promise like "I'll check the policy" in [FINAL_ANSWER]).
                 if (
-                    not had_final_tag
-                    and not is_scripted
+                    not is_scripted
                     and has_budget_left
                     and action_promise_nudges < 1
                     and _is_unfulfilled_action_promise(cleaned_text)

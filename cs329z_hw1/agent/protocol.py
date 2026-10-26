@@ -36,7 +36,7 @@ def render_tools(schemas: list[dict]) -> str:
         CLOSE_TAG,
         "",
         "Formatting rules:",
-        f"1. Write at most ONE `{OPEN_TAG} ... {CLOSE_TAG}` block per response. After the `{CLOSE_TAG}` tag, stop: do not write a second call or a [FINAL_ANSWER] in the same response.",
+        f"1. Write at most ONE `{OPEN_TAG} ... {CLOSE_TAG}` block per response.",
         f"2. Always include both `{OPEN_TAG}` and `{CLOSE_TAG}` with valid JSON between them. Never state that you will look something up or call a tool without including the `{OPEN_TAG} ... {CLOSE_TAG}` block in the same reply.",
         "3. `\"args\"` must be a JSON object (`{}`) containing only the declared parameters for that tool, with all required parameters present and using exact JSON types (numbers unquoted, strings double-quoted with escaped `\\\"` and `\\\\`).",
         "4. If a tool has no parameters, use `\"args\": {}`.",
@@ -180,8 +180,7 @@ def parse_response(text: str) -> ParsedResponse:
             tool_call=None,
             error=(
                 f"Your reply contained {raw.count(OPEN_TAG)} {OPEN_TAG} blocks, so none of them was run. "
-                f"Reply with exactly one {OPEN_TAG} block and nothing after it; you will get its result "
-                f"before you make the next call. Never put a {OPEN_TAG} and a [FINAL_ANSWER] in the same reply."
+                f"Send exactly one {OPEN_TAG} block per reply; you will get its result before your next call."
             ),
         )
 
