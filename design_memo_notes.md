@@ -151,7 +151,13 @@ Our persistent memory architecture in [`cs329z_hw1/agent/memory.py`](file:///Use
    - *(Exact per-persona output from `uv run python -m cs329z_hw1.show memory` to be added right after running Problem 15 `sim_eval`)*
 
 ### Q8. Your approval policy (Problem 13 (`interactive`)): which calls run without approval in `confirm` mode, and why is that safe?
-*(To be completed when implementing Problem 13)*
+Implemented in [`cs329z_hw1/agent/interactive.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/interactive.py) and `AgentSession._run_tool_call` (order per call: validate → approve if needed → execute).
+- **What runs without approval in `confirm` mode:** every tool with `read_only=True`, i.e. 9 of the 10 Cardinal tools (`search_emails`, `read_email`, `email_qa`, `daily_digest`, `search_docs`, `read_doc`, `remember`, `recall`, `ask_user`). Only `run_terminal` (`read_only=False`) asks `config.user.approve(call)`, once per call.
+- **Why that is safe:** read-only tools only read the corpus or the agent's own memory store; they cannot modify files, run programs, or reach the network. `remember` writes only to the agent's own store (the course marks it read-only for that reason), and `ask_user` *is* a user interaction. `run_terminal` is the one tool that can change state (write files in the workspace, run `python3`), so it is the one we gate. Asking before every search would flood the user with prompts and teach them to approve without reading.
+- **Invalid calls are never sent for approval:** unknown tools / bad arguments are rejected by the registry first, so the user is only asked about calls that would actually run.
+- **Fail-safe denials:** in `confirm` mode with no `config.user`, or if `approve()` itself raises (e.g. the persona model is unreachable), the call is denied rather than run, and the run continues.
+- **Denial phrasing (what the model sees):** a `tool_result` with status `denied`: "The user denied this call to `<tool>`. Reason: `<reason>`. The call was not executed. Do not retry the same call; adapt your approach or ask the user how to proceed." The reason is the user's free text (typed in `ConsoleUser`, or the persona's one-sentence reason in `sim_eval`). "Do not retry the same call" targets the failure mode of repeating a denied command.
+- **Limitation:** approval is per call with no memory, so in a long confirm-mode task the user approves every `wc -l` separately; there is no "always allow this command" option.
 
 ### Q9. `sandbox.py`: on your machine, what does it stop a command from doing, and what could a command still do?
 On our macOS machine (`sandbox.jail() == "sandbox-exec"`), `sandbox.run_terminal` applies four defense-in-depth layers, each with specific protections and residual gaps:

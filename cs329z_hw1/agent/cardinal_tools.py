@@ -220,8 +220,10 @@ def make_cardinal_tool_map(
         ),
         "ask_user": cardinal_spec(
             "ask_user",
-            "Ask the user a clarifying question when their request is ambiguous (e.g., multiple matching "
-            "policies, people, or dates) and wait for their response.",
+            "Ask the user a clarifying question when you cannot answer correctly without a detail only they "
+            "know: which of several matching policies, documents, people, or dates they mean, or a missing "
+            "detail that changes the answer. Do not ask for information already given in this conversation "
+            "or listed under Persistent User Memory.",
             lambda question: tool_ask_user(question, config),
         ),
     }

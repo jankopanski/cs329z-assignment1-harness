@@ -11,6 +11,7 @@ from cs329z_hw1.agent.cardinal_tools import (
     resolve_session_tools,
 )
 from cs329z_hw1.agent.compaction import CompactionState, build_compacted_messages
+from cs329z_hw1.agent.interactive import needs_approval, poll_steering, request_approval
 from cs329z_hw1.agent.memory import format_preloaded_memories
 from cs329z_hw1.agent.protocol import parse_response, render_tools
 from cs329z_hw1.agent.registry import ToolRegistry
@@ -21,6 +22,8 @@ from cs329z_hw1.types import (
     AgentResult,
     LMCallable,
     Message,
+    ToolCall,
+    ToolResult,
     ToolSpec,
 )
 
@@ -133,6 +136,18 @@ class AgentSession:
             state=self._compaction_state,
         )
 
+    def _run_tool_call(self, call: ToolCall) -> ToolResult:
+        """Validate, then (in confirm mode, for read_only=False tools) ask for approval, then execute."""
+        validation_error = self.registry.validate(call.name, call.args)
+        if validation_error is not None:
+            return validation_error
+        spec = self.registry.get(call.name)
+        if spec is not None and needs_approval(spec, self._mode):
+            denial = request_approval(call, self.config)
+            if denial is not None:
+                return denial
+        return self.registry.execute(call.name, call.args)
+
     def _make_result(self, text: str, status: Literal["done", "max_turns", "token_budget", "malformed"]) -> AgentResult:
         final_text = text.strip() if text and text.strip() else f"Agent stopped with status: {status}."
         return AgentResult(
@@ -163,6 +178,7 @@ class AgentSession:
                     "token_budget",
                 )
 
+            poll_steering(self.config, self._transcript)
             messages = self._build_messages()
             prompt_tokens = count_message_tokens(messages)
 
@@ -240,7 +256,7 @@ class AgentSession:
                     "args": copy.deepcopy(call.args),
                 }
             )
-            tool_result = self.registry.execute(call.name, call.args)
+            tool_result = self._run_tool_call(call)
             self._transcript.append(
                 {
                     "type": "tool_result",

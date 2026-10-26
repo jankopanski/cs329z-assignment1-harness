@@ -180,6 +180,23 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
+### Problem 13 (`interactive`) — [`cs329z_hw1/agent/interactive.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/interactive.py), [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py) & [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+- **Result:** `15/15` deterministic tests pass (before: 10 failing; the `ask_user` tests already passed from Problem 8), plus the scripted persona test in `test_sim_eval.py`.
+- **How approval works end to end:** our agent calls `config.user.approve(call)` and gets `Approval(approved, reason)`. There are no buttons: `ConsoleUser` (chat.py) prints the call and reads free text (`y`/`yes` approves; empty/`n`/`no` denies with "The user declined this action."; any other text denies with that text as the reason). `ScriptedUser` follows a script. `PersonaUser` (sim_eval) applies per-persona regex overrides, auto-approves read-only tools, otherwise asks the persona model for `DECISION: APPROVE|DENY` + `REASON:`. We only control the denial `tool_result` the agent model reads.
+- **Fixed by the spec:** validate → approve (confirm mode, `read_only=False` only) → execute; `approve` once per call; never in auto mode; invalid calls never sent for approval; denied call not executed, `denied` result with the reason, run continues; `pending_message()` exactly once before every model call (placed after the budget checks, right before building messages), a returned message appended as a `user` event; `ask_user` never needs approval.
+- **My decisions:**
+  1. Approval only for `read_only=False` tools (only `run_terminal` among Cardinal tools).
+  2. Denial text: "The user denied this call to `<tool>`. Reason: `<reason>`. The call was not executed. Do not retry the same call; adapt your approach or ask the user how to proceed." (no-reason variant: "...without giving a reason. ...").
+  3. Confirm mode with no `config.user` → deny (fail safe).
+  4. `approve()` raising → deny with the error as the reason (a crash would end the sim_eval conversation and fail `no_agent_error`).
+  5. Steering message shown as a plain user message, exactly as typed.
+  6. Code in a separate module `interactive.py` (`needs_approval`, `format_denial`, `request_approval`, `poll_steering`); session adds `_run_tool_call`.
+  7. `ask_user` description rewritten to serve both `clarify` personas (ask when a missing detail changes the answer) and `memory` personas (don't re-ask what's already in the conversation or Persistent User Memory): "Ask the user a clarifying question when you cannot answer correctly without a detail only they know: which of several matching policies, documents, people, or dates they mean, or a missing detail that changes the answer. Do not ask for information already given in this conversation or listed under Persistent User Memory."
+- **Bug caught in the audit:** persona reasons end with a period ("Do not delete anything."), so the template produced "Reason: Do not delete anything.." — `format_denial` now adds a period only when the reason doesn't already end with `.`, `!` or `?`.
+- **Known interaction (no change):** compaction starts a new segment at every `user` event, so a steering message becomes the start of the active segment; the original request of that send is treated as earlier history but is never lost (user messages are kept verbatim in the summary).
+
+---
+
 ## 2. Dataset Quirks & Planted Injections Discovered So Far
 
 - **Lotus Notes $\rightarrow$ Outlook Migration Dumps (`2001-06-26` & `2001-06-27`):**
