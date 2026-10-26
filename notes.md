@@ -236,6 +236,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
   - Full salted runs of the variant: 18, 20, 20 (mean 19.3) vs 19, 19, 18 (mean 18.7) before.
   - The one new failure (`doc-pto-carryover`, variant run 1) was over-caution, not a question: the agent first gave the right answer, then withdrew it when the user asked for confirmation, reading "starting with the rollover from 2025 into 2026" as "only for". It passed in every other run.
 - **Decision: no "give the precise answer" instruction.** None of the failures were vague answers; such a rule would push the model to pick one value when the question is ambiguous (against the clarify fix) and to state precise numbers it can't support (the judge fails unsupported facts).
+- **Final submitted run (`runs/sim-20261025-232848`, code `d73d3e6`):** **19/20**, 10/10 points, $0.09. The one failure was `clarify-meal-limit` again: the agent gave both the domestic and the international limit without asking which applies. It is the least stable persona (it failed in about 4 of 10 runs across all experiments, even after the clarify fix). Exploratory runs were moved out of `runs/` to `../cs329z-runs-archive/` so the submission holds only this run and the chat files.
 - **Method used for every prompt change (oral quiz):** first-reply A/B with salted samples for single-turn behavior (does it call a tool?), targeted salted `--only <category>` runs for multi-turn behavior, then full salted runs. Salting gives independent samples despite the cache.
 
 ---

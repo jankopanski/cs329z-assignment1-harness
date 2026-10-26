@@ -151,7 +151,7 @@ Our persistent memory architecture in [`cs329z_hw1/agent/memory.py`](file:///Use
    - **Rejected alternative — regex heuristics for overrides:** An earlier version detected corrections with regexes (`not X` → delete any memory containing `X`; same text before `is` → replace). It deleted unrelated facts: `"The user is not on call this week."` negated the token `on` and wiped `"The user works on the Firmware team in Boulder."`. Delegating the decision to `aux_lm` replaced all of it.
    - **Who writes (deliberate simplicity):** only the agent, by calling `remember`. The handout allows the harness to write too (e.g. Mem0-style extraction after each send); we skipped it because the agent-only design already passes the live test 3/3. Limitation for the memo: a fact the user mentions without the agent calling `remember` is not stored.
    - **Company-specific tool wording:** the `remember` description names the kinds of facts Cardinal employees share (employee number, cost center, what they mean by "the spec"); acceptable because this is an agent for one concrete company.
-2. **Inspection of `uv run python -m cs329z_hw1.show memory` After `sim_eval`** (run `runs/sim-20261025-210759`, 20/20 passed):
+2. **Inspection of `uv run python -m cs329z_hw1.show memory` After `sim_eval`** (final submitted run `runs/sim-20261025-232848`, 19/20 passed; the stores are identical to the earlier runs):
    - **What is there:** only the 3 memory personas stored anything, one fact each:
      - `memory-the-spec`: "User is on the Platform team. When they say “the spec,” they mean the GridLens API spec."
      - `memory-my-team`: "The user is on the Customer Success team and is based in Rotterdam."
