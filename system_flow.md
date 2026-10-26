@@ -225,10 +225,10 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 | Load saved user facts | `format_preloaded_memories()` | [memory.py L219–231](cs329z_hw1/agent/memory.py#L219-L231) |
 | Build all 10 tools | `make_cardinal_tool_map()` | [cardinal_tools.py L145–230](cs329z_hw1/agent/cardinal_tools.py#L145-L230) |
 | Choose the session's tools | `resolve_session_tools()` | [cardinal_tools.py L233–255](cs329z_hw1/agent/cardinal_tools.py#L233-L255) |
-| Register the tools | `ToolRegistry` | [registry.py L13–36](cs329z_hw1/agent/registry.py#L13-L36) |
+| Register the tools | `ToolRegistry` | [registry.py L13–92](cs329z_hw1/agent/registry.py#L13-L92) |
 | Loop: user message, budgets, logging, final answer, malformed stop | `AgentSession.send()` | [session.py L182–304](cs329z_hw1/agent/session.py#L182-L304) |
 | ① Ask for a mid-run message | `poll_steering()` | [interactive.py L48–54](cs329z_hw1/agent/interactive.py#L48-L54) (called at [session.py L204](cs329z_hw1/agent/session.py#L204)) |
-| Build the model's messages | `_build_system_prompt()` + `build_compacted_messages()` | [session.py L119–155](cs329z_hw1/agent/session.py#L119-L155) → [compaction.py L455](cs329z_hw1/agent/compaction.py#L455) |
+| Build the model's messages | `_build_system_prompt()` + `build_compacted_messages()` | [session.py L119–155](cs329z_hw1/agent/session.py#L119-L155) → [compaction.py L461](cs329z_hw1/agent/compaction.py#L461) |
 | Reply cut off | `OutputTruncated` handler | [session.py L212](cs329z_hw1/agent/session.py#L212) |
 | Parse the reply | `parse_response()` | [protocol.py](cs329z_hw1/agent/protocol.py) (called at [session.py L234](cs329z_hw1/agent/session.py#L234)) |
 | Only announced an action | `_is_unfulfilled_action_promise()` | [session.py L63](cs329z_hw1/agent/session.py#L63) (checked at [L259](cs329z_hw1/agent/session.py#L259)) |
@@ -236,7 +236,7 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 | ④ Deny rules | `check_deny_rules()` | [guardrails.py L42–51](cs329z_hw1/agent/guardrails.py#L42-L51) (rules frozen at [session.py L96](cs329z_hw1/agent/session.py#L96)) |
 | ④ Planted-command check | `check_planted_command()` → `find_planted_source()` | [guardrails.py L96–101](cs329z_hw1/agent/guardrails.py#L96-L101) → [L63–93](cs329z_hw1/agent/guardrails.py#L63-L93) |
 | ④ Denial texts | `format_deny_rule_denial()`, `format_invalid_rule_denial()`, `format_planted_command_denial()` | [guardrails.py L15–39](cs329z_hw1/agent/guardrails.py#L15-L39) |
-| Security rules in the system prompt | `_build_system_prompt()` | [session.py L119–145](cs329z_hw1/agent/session.py#L119-L145) |
+| Security rules in the system prompt | `_build_system_prompt()` | [session.py L134–143](cs329z_hw1/agent/session.py#L134-L143) |
 | Is the call valid? | `ToolRegistry.validate()` | [registry.py L38–73](cs329z_hw1/agent/registry.py#L38-L73) |
 | ② Does it need approval? | `needs_approval()` | [interactive.py L12–14](cs329z_hw1/agent/interactive.py#L12-L14) |
 | Ask the user to approve | `request_approval()` | [interactive.py L31–45](cs329z_hw1/agent/interactive.py#L31-L45) |
@@ -255,8 +255,8 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 | `daily_digest` | `tool_daily_digest()` → `generate_daily_digest()` → `classify_priority()` | [cardinal_tools.py L117–120](cs329z_hw1/agent/cardinal_tools.py#L117-L120) → [pipelines/digest.py L46](cs329z_hw1/pipelines/digest.py#L46) → [pipelines/priority.py L234](cs329z_hw1/pipelines/priority.py#L234) |
 | `search_docs` | `format_search_docs_output()` → `search_docs_index()` → `_extract_snippet_from_chunk()` | [doc_search.py L360](cs329z_hw1/agent/doc_search.py#L360) → [L271](cs329z_hw1/agent/doc_search.py#L271) → [L190](cs329z_hw1/agent/doc_search.py#L190) |
 | Document index (lazy, cached) | `get_shared_doc_index()` → `build_doc_index()` | [doc_search.py L351](cs329z_hw1/agent/doc_search.py#L351) → [L158](cs329z_hw1/agent/doc_search.py#L158) |
-| `read_doc` | `format_read_doc_output()` → `read_doc_window()` | [doc_search.py L412](cs329z_hw1/agent/doc_search.py#L412) → [L312](cs329z_hw1/agent/doc_search.py#L312) |
-| `run_terminal` | `execute_terminal_tool()` → `_truncate_stream()` → `_write_spill_file()` | [terminal.py L105](cs329z_hw1/agent/terminal.py#L105) → [L47](cs329z_hw1/agent/terminal.py#L47) → [L21](cs329z_hw1/agent/terminal.py#L21) |
+| `read_doc` | `format_read_doc_output()` → `read_doc_window()` | [doc_search.py L414](cs329z_hw1/agent/doc_search.py#L414) → [L312](cs329z_hw1/agent/doc_search.py#L312) |
+| `run_terminal` | `execute_terminal_tool()` → `_truncate_stream()` → `_write_spill_file()` | [terminal.py L109](cs329z_hw1/agent/terminal.py#L109) → [L51](cs329z_hw1/agent/terminal.py#L51) → [L24](cs329z_hw1/agent/terminal.py#L24) |
 | `remember` | `remember_fact()` → `_decide_with_aux_lm()` → `_parse_decision()` | [memory.py L160](cs329z_hw1/agent/memory.py#L160) → [L139](cs329z_hw1/agent/memory.py#L139) → [L96](cs329z_hw1/agent/memory.py#L96) |
 | `recall` | `recall_facts()` | [memory.py L204](cs329z_hw1/agent/memory.py#L204) |
 | ③ `ask_user` | `tool_ask_user()` | [cardinal_tools.py L138–142](cs329z_hw1/agent/cardinal_tools.py#L138-L142) |
@@ -264,4 +264,4 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 ## 5. Not shown yet
 
 - Compaction internals (observation masking, the `[COMPACTED_SUMMARY]` call) inside "Build the model's messages".
-- Problem 15 (`sim_eval`) and later problems.
+- Problem 16 onward (write-ups; no code changes expected).
