@@ -166,7 +166,8 @@ def make_cardinal_tool_map(
         "email_qa": cardinal_spec(
             "email_qa",
             "Multi-hop question answering pipeline over the historical 2001 email archive. Best for questions "
-            "specifically about 2001 emails, email threads, senders/recipients, or historical 2001 energy deals.",
+            "specifically about 2001 emails, email threads, senders/recipients, or historical 2001 energy deals. "
+            "It reads only a few matching emails, so it cannot count or list all matching emails; use run_terminal for counts.",
             lambda question: tool_email_qa(question, aux_lm),
         ),
         "daily_digest": cardinal_spec(

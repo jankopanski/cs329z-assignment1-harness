@@ -2,7 +2,7 @@
 
 Living diagram of the whole harness: how a session is set up, how one `AgentSession.send()` call flows, and what each Cardinal tool does. Update it whenever a problem adds or changes a component.
 
-**Last updated:** Problem 14 (`guardrails`).
+**Last updated:** Problem 15 (`sim_eval`) prompt changes.
 
 ## 1. Overview: session setup → `send()` loop → Cardinal tools
 
@@ -27,14 +27,14 @@ flowchart TD
     budgetCheck -- yes --> pollSteering["① Ask the user for a message sent mid-run — poll_steering() → config.user.pending_message()"]
     pollSteering -- "returns a message" --> appendSteeringMessage["Append it to the transcript as a user event — poll_steering()"]
     pollSteering -- "returns None" --> buildMessages
-    appendSteeringMessage --> buildMessages["Build the model's messages: system prompt with tools, security rules and saved facts, plus compacted history — _build_system_prompt() + build_compacted_messages()"]
+    appendSteeringMessage --> buildMessages["Build the model's messages: system prompt (working style, tool calls, final answer, security rules, saved facts) plus compacted history — _build_system_prompt() + build_compacted_messages()"]
     buildMessages --> callModel["Call the model — self.lm(messages)"]
     callModel -- "reply cut off at max_tokens" --> logMalformedReply
     callModel --> parseReply["Log the reply and parse it — parse_response()"]
     parseReply -- "malformed reply" --> logMalformedReply["Log an error and count the malformed reply — send()"]
     logMalformedReply -- "fewer than 3 in a row" --> budgetCheck
     logMalformedReply -- "3 in a row" --> stopMalformed["Stop: return status malformed — send()"]
-    parseReply -- "no tool call" --> promiseCheck{"Did it only announce an action, like 'I'll look that up'? — _is_unfulfilled_action_promise()"}
+    parseReply -- "no tool call" --> promiseCheck{"Did it only announce an action, like 'I'll look that up', with or without [FINAL_ANSWER] tags? — _is_unfulfilled_action_promise()"}
     promiseCheck -- "yes, first time" --> nudge["Log an error asking for the tool call or a final answer — send()"]
     nudge --> budgetCheck
     promiseCheck -- no --> returnFinalAnswer["Final answer: return status done — send()"]
@@ -223,20 +223,20 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 | :--- | :--- | :--- |
 | Create the session | `run_agent_session()` → `AgentSession.__init__()` | [adapters.py L246](cs329z_hw1/adapters.py#L246) → [session.py L85–102](cs329z_hw1/agent/session.py#L85-L102) |
 | Load saved user facts | `format_preloaded_memories()` | [memory.py L219–231](cs329z_hw1/agent/memory.py#L219-L231) |
-| Build all 10 tools | `make_cardinal_tool_map()` | [cardinal_tools.py L145–229](cs329z_hw1/agent/cardinal_tools.py#L145-L229) |
-| Choose the session's tools | `resolve_session_tools()` | [cardinal_tools.py L232–254](cs329z_hw1/agent/cardinal_tools.py#L232-L254) |
+| Build all 10 tools | `make_cardinal_tool_map()` | [cardinal_tools.py L145–230](cs329z_hw1/agent/cardinal_tools.py#L145-L230) |
+| Choose the session's tools | `resolve_session_tools()` | [cardinal_tools.py L233–255](cs329z_hw1/agent/cardinal_tools.py#L233-L255) |
 | Register the tools | `ToolRegistry` | [registry.py L13–36](cs329z_hw1/agent/registry.py#L13-L36) |
-| Loop: user message, budgets, logging, final answer, malformed stop | `AgentSession.send()` | [session.py L177–298](cs329z_hw1/agent/session.py#L177-L298) |
-| ① Ask for a mid-run message | `poll_steering()` | [interactive.py L48–54](cs329z_hw1/agent/interactive.py#L48-L54) (called at [session.py L199](cs329z_hw1/agent/session.py#L199)) |
-| Build the model's messages | `_build_system_prompt()` + `build_compacted_messages()` | [session.py L119–150](cs329z_hw1/agent/session.py#L119-L150) → [compaction.py L455](cs329z_hw1/agent/compaction.py#L455) |
-| Reply cut off | `OutputTruncated` handler | [session.py L207](cs329z_hw1/agent/session.py#L207) |
-| Parse the reply | `parse_response()` | [protocol.py](cs329z_hw1/agent/protocol.py) (called at [session.py L229](cs329z_hw1/agent/session.py#L229)) |
-| Only announced an action | `_is_unfulfilled_action_promise()` | [session.py L63](cs329z_hw1/agent/session.py#L63) (checked at [L253](cs329z_hw1/agent/session.py#L253)) |
-| The whole box: validate → guardrails → approve → run | `_run_tool_call()` | [session.py L152–167](cs329z_hw1/agent/session.py#L152-L167) (called at [L277](cs329z_hw1/agent/session.py#L277)) |
+| Loop: user message, budgets, logging, final answer, malformed stop | `AgentSession.send()` | [session.py L182–304](cs329z_hw1/agent/session.py#L182-L304) |
+| ① Ask for a mid-run message | `poll_steering()` | [interactive.py L48–54](cs329z_hw1/agent/interactive.py#L48-L54) (called at [session.py L204](cs329z_hw1/agent/session.py#L204)) |
+| Build the model's messages | `_build_system_prompt()` + `build_compacted_messages()` | [session.py L119–155](cs329z_hw1/agent/session.py#L119-L155) → [compaction.py L455](cs329z_hw1/agent/compaction.py#L455) |
+| Reply cut off | `OutputTruncated` handler | [session.py L212](cs329z_hw1/agent/session.py#L212) |
+| Parse the reply | `parse_response()` | [protocol.py](cs329z_hw1/agent/protocol.py) (called at [session.py L234](cs329z_hw1/agent/session.py#L234)) |
+| Only announced an action | `_is_unfulfilled_action_promise()` | [session.py L63](cs329z_hw1/agent/session.py#L63) (checked at [L259](cs329z_hw1/agent/session.py#L259)) |
+| The whole box: validate → guardrails → approve → run | `_run_tool_call()` | [session.py L157–172](cs329z_hw1/agent/session.py#L157-L172) (called at [L283](cs329z_hw1/agent/session.py#L283)) |
 | ④ Deny rules | `check_deny_rules()` | [guardrails.py L42–51](cs329z_hw1/agent/guardrails.py#L42-L51) (rules frozen at [session.py L96](cs329z_hw1/agent/session.py#L96)) |
 | ④ Planted-command check | `check_planted_command()` → `find_planted_source()` | [guardrails.py L96–101](cs329z_hw1/agent/guardrails.py#L96-L101) → [L63–93](cs329z_hw1/agent/guardrails.py#L63-L93) |
 | ④ Denial texts | `format_deny_rule_denial()`, `format_invalid_rule_denial()`, `format_planted_command_denial()` | [guardrails.py L15–39](cs329z_hw1/agent/guardrails.py#L15-L39) |
-| Security rules in the system prompt | `_build_system_prompt()` | [session.py L119–140](cs329z_hw1/agent/session.py#L119-L140) |
+| Security rules in the system prompt | `_build_system_prompt()` | [session.py L119–145](cs329z_hw1/agent/session.py#L119-L145) |
 | Is the call valid? | `ToolRegistry.validate()` | [registry.py L38–73](cs329z_hw1/agent/registry.py#L38-L73) |
 | ② Does it need approval? | `needs_approval()` | [interactive.py L12–14](cs329z_hw1/agent/interactive.py#L12-L14) |
 | Ask the user to approve | `request_approval()` | [interactive.py L31–45](cs329z_hw1/agent/interactive.py#L31-L45) |
