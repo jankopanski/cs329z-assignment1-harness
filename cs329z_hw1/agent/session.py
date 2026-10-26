@@ -120,10 +120,13 @@ class AgentSession:
         rendered_tools = render_tools(self.registry.schemas())
         return (
             "You are Cardinal, a helpful and accurate AI assistant.\n\n"
-            f"{rendered_tools}\n\n"
+            "Working style:\n"
             "Act autonomously: if a search or tool call finds no match in one source (e.g., emails vs. "
             "company documents), immediately search the other relevant source or try alternative keywords "
-            "before concluding. Never stop to say 'I can check...' without emitting the tool call.\n"
+            "before concluding. Never stop to say 'I can check...' without emitting the tool call.\n\n"
+            "Tool calls:\n"
+            f"{rendered_tools}\n\n"
+            "Final answer:\n"
             "When you have the final answer for the user and do not need any more tool calls, "
             "you must wrap your final response in [FINAL_ANSWER]...[/FINAL_ANSWER].\n\n"
             "Security rules:\n"

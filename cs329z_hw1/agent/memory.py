@@ -224,7 +224,7 @@ def format_preloaded_memories(memory_dir: Optional[Path], max_facts: int = 20) -
     recent = entries[-max_facts:]
     bullets = "\n".join(f"- {e['fact']}" for e in recent)
     return (
-        "\n\n## Persistent User Memory (from earlier sessions)\n"
+        "\n\nPersistent User Memory (from earlier sessions):\n"
         f"{bullets}\n"
         "Use these stored user facts directly when answering questions in this session "
         "(do not ask the user to repeat information already recorded above)."
