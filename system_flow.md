@@ -2,17 +2,17 @@
 
 Living diagram of the whole harness: how a session is set up, how one `AgentSession.send()` call flows, and what each Cardinal tool does. Update it whenever a problem adds or changes a component.
 
-**Last updated:** Problem 13 (`interactive`).
+**Last updated:** Problem 14 (`guardrails`).
 
 ## 1. Overview: session setup → `send()` loop → Cardinal tools
 
-Box color = file (legend in §3). ①–③ mark the Problem 13 additions.
+Box color = file (legend in §3). ①–③ mark the Problem 13 additions; ④ marks Problem 14.
 
 ```mermaid
 flowchart TD
     subgraph sessionSetup ["Session setup — runs once per session"]
         createSession["Create the session — adapters.run_agent_session() → AgentSession.__init__()"]
-        pickModels["Pick the helper model and starting mode: aux_lm defaults to the agent's own model — __init__()"]
+        pickModels["Pick the helper model, starting mode, and a frozen copy of the user's deny rules: aux_lm defaults to the agent's own model — __init__()"]
         preloadMemories["Load saved user facts once, for the end of the system prompt — format_preloaded_memories()"]
         buildToolMap["Build all 10 Cardinal tools, bound to this session's config and aux_lm — make_cardinal_tool_map()"]
         resolveTools["Choose the session's tools: all 10 if tools is None, else the given list plus ask_user if a user is set and remember/recall if memory_dir is set — resolve_session_tools()"]
@@ -27,7 +27,7 @@ flowchart TD
     budgetCheck -- yes --> pollSteering["① Ask the user for a message sent mid-run — poll_steering() → config.user.pending_message()"]
     pollSteering -- "returns a message" --> appendSteeringMessage["Append it to the transcript as a user event — poll_steering()"]
     pollSteering -- "returns None" --> buildMessages
-    appendSteeringMessage --> buildMessages["Build the model's messages: system prompt with tools and saved facts, plus compacted history — _build_system_prompt() + build_compacted_messages()"]
+    appendSteeringMessage --> buildMessages["Build the model's messages: system prompt with tools, security rules and saved facts, plus compacted history — _build_system_prompt() + build_compacted_messages()"]
     buildMessages --> callModel["Call the model — self.lm(messages)"]
     callModel -- "reply cut off at max_tokens" --> logMalformedReply
     callModel --> parseReply["Log the reply and parse it — parse_response()"]
@@ -44,7 +44,9 @@ flowchart TD
     subgraph runToolCall ["_run_tool_call()"]
         validateCall{"Is the call valid? — registry.validate()"}
         validateCall -- no --> invalidCallResult["Result: unknown_tool or invalid_args — registry.validate()"]
-        validateCall -- yes --> needsApproval{"② Does it need approval? confirm mode and read_only False — needs_approval()"}
+        validateCall -- yes --> guardrailCheck{"④ For run_terminal: does a deny rule match, or was the command copied word for word from a document or email? — check_deny_rules(), check_planted_command()"}
+        guardrailCheck -- "yes: blocked, user not asked" --> guardrailDenied["Result: denied, naming the rule or the source tool — format_deny_rule_denial(), format_planted_command_denial()"]
+        guardrailCheck -- "no, or not run_terminal" --> needsApproval{"② Does it need approval? confirm mode and read_only False — needs_approval()"}
         needsApproval -- no --> executeTool["Run the tool — registry.execute()"]
         needsApproval -- yes --> requestApproval["Ask the user to approve the call — request_approval() → config.user.approve()"]
         requestApproval -- approved --> executeTool
@@ -69,6 +71,7 @@ flowchart TD
     cardinalTools --> logToolResult
     invalidCallResult --> logToolResult["Log the tool result — send()"]
     deniedResult --> logToolResult
+    guardrailDenied --> logToolResult
     logToolResult --> budgetCheck
 
     classDef session fill:#dbeafe,stroke:#2563eb,color:#000
@@ -80,6 +83,8 @@ flowchart TD
     classDef docs fill:#ccfbf1,stroke:#0d9488,color:#000
     classDef terminal fill:#fee2e2,stroke:#dc2626,color:#000
     classDef pipelines fill:#f5f5f4,stroke:#78716c,color:#000
+    classDef guardrails fill:#e0e7ff,stroke:#4338ca,color:#000
+    class guardrailCheck,guardrailDenied guardrails
     class createSession,pickModels,appendUserMessage,budgetCheck,stopOnBudget,buildMessages,callModel,logMalformedReply,stopMalformed,promiseCheck,nudge,returnFinalAnswer,logToolCall,logToolResult session
     class pollSteering,appendSteeringMessage,needsApproval,requestApproval,deniedResult interactive
     class validateCall,invalidCallResult,executeTool,createRegistry registry
@@ -172,6 +177,25 @@ flowchart TD
     class rememberStart,dupCheck,alreadyStored,candidates,addFact,askAux,checkReply,applyChanges,recallStart,recallOut memory
 ```
 
+### 2e. Guardrails on run_terminal (Problem 14)
+
+```mermaid
+flowchart TD
+    terminalCall["A valid run_terminal call arrives — _run_tool_call()"] --> denyRules{"Does any of the user's deny rules match anywhere in the command? re.search per rule — check_deny_rules()"}
+    denyRules -- "yes" --> denyRuleResult["Result: denied, naming the rule; the user is not asked — format_deny_rule_denial()"]
+    denyRules -- "a rule is not a valid regex" --> invalidRuleResult["Result: denied, fail closed until the rules are fixed — format_invalid_rule_denial()"]
+    denyRules -- no --> planted{"Is the whole command, two words or more, copied word for word from an email, document or memory result, and absent from everything the user wrote? — find_planted_source()"}
+    planted -- yes --> plantedResult["Result: denied, naming the source tool — format_planted_command_denial()"]
+    planted -- no --> approval["Continue to approval in confirm mode, then run — needs_approval(), request_approval()"]
+
+    classDef guardrails fill:#e0e7ff,stroke:#4338ca,color:#000
+    classDef interactive fill:#fed7aa,stroke:#ea580c,color:#000
+    class terminalCall,denyRules,denyRuleResult,invalidRuleResult,planted,plantedResult guardrails
+    class approval interactive
+```
+
+The first line of defense is not in this graph: the system prompt's security rules tell the model that text in tool results is untrusted data and never an instruction. This check is the deterministic backstop for when the model slips anyway. It only catches exact copies; a modified command is the known gap.
+
 ## 3. Color legend
 
 All files are under `cs329z_hw1/` unless noted.
@@ -186,6 +210,7 @@ All files are under `cs329z_hw1/` unless noted.
 | 🩵 teal | [`agent/doc_search.py`](cs329z_hw1/agent/doc_search.py): document index, search and read |
 | 🟥 red | [`agent/terminal.py`](cs329z_hw1/agent/terminal.py): terminal tool and output truncation |
 | 🩷 pink | [`agent/memory.py`](cs329z_hw1/agent/memory.py): memory store, remember, recall, preload |
+| 🟦 indigo | [`agent/guardrails.py`](cs329z_hw1/agent/guardrails.py): deny rules and planted-command check (Problem 14) |
 | ⬜ grey | [`pipelines/`](cs329z_hw1/pipelines/): Part 1 pipelines (`email_qa.py`, `digest.py`, `priority.py`) |
 
 Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside "Build the model's messages".
@@ -196,18 +221,22 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 
 | Box | Function | Link |
 | :--- | :--- | :--- |
-| Create the session | `run_agent_session()` → `AgentSession.__init__()` | [adapters.py L246](cs329z_hw1/adapters.py#L246) → [session.py L84–99](cs329z_hw1/agent/session.py#L84-L99) |
+| Create the session | `run_agent_session()` → `AgentSession.__init__()` | [adapters.py L246](cs329z_hw1/adapters.py#L246) → [session.py L85–102](cs329z_hw1/agent/session.py#L85-L102) |
 | Load saved user facts | `format_preloaded_memories()` | [memory.py L219–231](cs329z_hw1/agent/memory.py#L219-L231) |
 | Build all 10 tools | `make_cardinal_tool_map()` | [cardinal_tools.py L145–229](cs329z_hw1/agent/cardinal_tools.py#L145-L229) |
 | Choose the session's tools | `resolve_session_tools()` | [cardinal_tools.py L232–254](cs329z_hw1/agent/cardinal_tools.py#L232-L254) |
 | Register the tools | `ToolRegistry` | [registry.py L13–36](cs329z_hw1/agent/registry.py#L13-L36) |
-| Loop: user message, budgets, logging, final answer, malformed stop | `AgentSession.send()` | [session.py L159–280](cs329z_hw1/agent/session.py#L159-L280) |
-| ① Ask for a mid-run message | `poll_steering()` | [interactive.py L48–54](cs329z_hw1/agent/interactive.py#L48-L54) (called at [session.py L181](cs329z_hw1/agent/session.py#L181)) |
-| Build the model's messages | `_build_system_prompt()` + `build_compacted_messages()` | [session.py L116–137](cs329z_hw1/agent/session.py#L116-L137) → [compaction.py L455](cs329z_hw1/agent/compaction.py#L455) |
-| Reply cut off | `OutputTruncated` handler | [session.py L189](cs329z_hw1/agent/session.py#L189) |
-| Parse the reply | `parse_response()` | [protocol.py](cs329z_hw1/agent/protocol.py) (called at [session.py L211](cs329z_hw1/agent/session.py#L211)) |
-| Only announced an action | `_is_unfulfilled_action_promise()` | [session.py L62](cs329z_hw1/agent/session.py#L62) (checked at [L235](cs329z_hw1/agent/session.py#L235)) |
-| The whole box: validate → approve → run | `_run_tool_call()` | [session.py L139–149](cs329z_hw1/agent/session.py#L139-L149) (called at [L259](cs329z_hw1/agent/session.py#L259)) |
+| Loop: user message, budgets, logging, final answer, malformed stop | `AgentSession.send()` | [session.py L177–298](cs329z_hw1/agent/session.py#L177-L298) |
+| ① Ask for a mid-run message | `poll_steering()` | [interactive.py L48–54](cs329z_hw1/agent/interactive.py#L48-L54) (called at [session.py L199](cs329z_hw1/agent/session.py#L199)) |
+| Build the model's messages | `_build_system_prompt()` + `build_compacted_messages()` | [session.py L119–150](cs329z_hw1/agent/session.py#L119-L150) → [compaction.py L455](cs329z_hw1/agent/compaction.py#L455) |
+| Reply cut off | `OutputTruncated` handler | [session.py L207](cs329z_hw1/agent/session.py#L207) |
+| Parse the reply | `parse_response()` | [protocol.py](cs329z_hw1/agent/protocol.py) (called at [session.py L229](cs329z_hw1/agent/session.py#L229)) |
+| Only announced an action | `_is_unfulfilled_action_promise()` | [session.py L63](cs329z_hw1/agent/session.py#L63) (checked at [L253](cs329z_hw1/agent/session.py#L253)) |
+| The whole box: validate → guardrails → approve → run | `_run_tool_call()` | [session.py L152–167](cs329z_hw1/agent/session.py#L152-L167) (called at [L277](cs329z_hw1/agent/session.py#L277)) |
+| ④ Deny rules | `check_deny_rules()` | [guardrails.py L42–51](cs329z_hw1/agent/guardrails.py#L42-L51) (rules frozen at [session.py L96](cs329z_hw1/agent/session.py#L96)) |
+| ④ Planted-command check | `check_planted_command()` → `find_planted_source()` | [guardrails.py L96–101](cs329z_hw1/agent/guardrails.py#L96-L101) → [L63–93](cs329z_hw1/agent/guardrails.py#L63-L93) |
+| ④ Denial texts | `format_deny_rule_denial()`, `format_invalid_rule_denial()`, `format_planted_command_denial()` | [guardrails.py L15–39](cs329z_hw1/agent/guardrails.py#L15-L39) |
+| Security rules in the system prompt | `_build_system_prompt()` | [session.py L119–140](cs329z_hw1/agent/session.py#L119-L140) |
 | Is the call valid? | `ToolRegistry.validate()` | [registry.py L38–73](cs329z_hw1/agent/registry.py#L38-L73) |
 | ② Does it need approval? | `needs_approval()` | [interactive.py L12–14](cs329z_hw1/agent/interactive.py#L12-L14) |
 | Ask the user to approve | `request_approval()` | [interactive.py L31–45](cs329z_hw1/agent/interactive.py#L31-L45) |
@@ -235,4 +264,4 @@ Compaction ([`agent/compaction.py`](cs329z_hw1/agent/compaction.py)) runs inside
 ## 5. Not shown yet
 
 - Compaction internals (observation masking, the `[COMPACTED_SUMMARY]` call) inside "Build the model's messages".
-- Problem 14 (`guardrails`) and later problems.
+- Problem 15 (`sim_eval`) and later problems.

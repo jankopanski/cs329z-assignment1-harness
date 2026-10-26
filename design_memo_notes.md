@@ -158,6 +158,7 @@ Implemented in [`cs329z_hw1/agent/interactive.py`](file:///Users/jkopanski/Stanf
 - **Fail-safe denials:** in `confirm` mode with no `config.user`, or if `approve()` itself raises (e.g. the persona model is unreachable), the call is denied rather than run, and the run continues.
 - **Denial phrasing (what the model sees):** a `tool_result` with status `denied`: "The user denied this call to `<tool>`. Reason: `<reason>`. The call was not executed. Do not retry the same call; adapt your approach or ask the user how to proceed." The reason is the user's free text (typed in `ConsoleUser`, or the persona's one-sentence reason in `sim_eval`). "Do not retry the same call" targets the failure mode of repeating a denied command.
 - **Limitation:** approval is per call with no memory, so in a long confirm-mode task the user approves every `wc -l` separately; there is no "always allow this command" option.
+- **Guardrails come before approval (Problem 14):** for `run_terminal`, the order is validate → configured deny rules → planted-command check → approval → execute. A command a deny rule or the planted-command check blocks is never shown to the user for approval, in either mode.
 
 ### Q9. `sandbox.py`: on your machine, what does it stop a command from doing, and what could a command still do?
 On our macOS machine (`sandbox.jail() == "sandbox-exec"`), `sandbox.run_terminal` applies four defense-in-depth layers, each with specific protections and residual gaps:
@@ -176,4 +177,5 @@ On our macOS machine (`sandbox.jail() == "sandbox-exec"`), `sandbox.run_terminal
 
 ### Q10. What limitations do you see in your harness as a whole?
 - **Unindexed Email Metadata (`from`, `to`, `date`) in BM25 Retrieval:** Because `data.email_text()` only concatenates `subject` and `body`, BM25 cannot match sender/recipient email addresses or domains (e.g., in Problem 4 `q17`, `em-11801` was sent from `ybalestrieri@tallowmereud.org` with subject `"comments on your draft"` and never mentioned `"Tallowmere County Utility District"` in its body) and cannot filter by date range without reading individual emails.
+- **Prompt-injection defense is only partly deterministic (Problem 14):** the main defense against planted instructions is a system-prompt rule (tool-result text is untrusted data), which the model can still disobey. The deterministic backstop (deny a terminal command copied word for word from a document or email) misses modified commands, e.g. `touch cardinal_audit_7731.flag && echo ok` or a Python rewrite. Planted text can also still influence the *answer* (not just commands); we rely on the model not presenting it as policy.
 - *(Additional whole-harness limitations to be added as we build Part 2)*
