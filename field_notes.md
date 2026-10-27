@@ -13,7 +13,7 @@ header-includes:
   - \setlength{\parskip}{1pt}
 ---
 
-I used the agent in confirm mode over two sessions, saved as runs/chat-20261026-005252.json and runs/chat-20261026-014433.json. I played the role of a short-term compensation consultant who reports to the CFO and has been asked to find cost cuts. Every fact below was checked against data/docs and the email archive.
+I used the agent in confirm mode over two sessions, saved as `runs/chat-20261026-005252.json` and `runs/chat-20261026-014433.json`. I played the role of a short-term compensation consultant who reports to the CFO and was asked to find cost cuts. Every fact below was checked against data/docs and the email archive.
 
 **A policy question.** I started by asking "Let's dive into Travel, events, and discretionary marketing. What are Cardinal spending policies and allowances?" It searched the documents, opened the 2026 Travel and Expense Policy, and gave me a clean summary of the limits. The summary matched expense-policy-2026.md, and it used the 2026 version rather than the 2025 one it replaced. It did miss something, though. When I later had it read the policy to me, it said a single expense over \$1,000 needs VP approval. Checking the documents, I found a Finance memo from August 2026 that lowered that threshold to \$750 from September 1 and added manager approval before booking larger trips. The agent never searched for anything newer than the policy, so it treated the March document as the final word, even though it's in the same folder.
 
