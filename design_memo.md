@@ -13,7 +13,7 @@ header-includes:
 
 **1. Retriever.** Enron staff often wrote "EOL" for EnronOnline, their web trading platform; product-approval emails such as `em-00390` even say "select EnronOnLine (this is the EOL Datamanager)". 442 emails use "EOL", and 340 of them never spell out "EnronOnline". One of those, `em-17600`, explains why Greg Whalley's products "dropped off the WEB during the maintenance window on EOL" (each month's product gets a new ID, and the September one was missing its do-not-suspend flag). The query "EnronOnline maintenance window" ranks it 20th; the top five are an operations announcement that matches "maintenance window" and four EnronOnline Management Reports that match "EnronOnline" and "window". The query "EOL maintenance window" ranks it first. BM25 matches exact tokens, so "EOL" and "EnronOnline" are unrelated words to it, and an email that uses only the abbreviation gets no credit for the most specific word in the query. An agent can work around this by retrying with other terms, but only if it notices the results are off: BM25 always returns something, so our prompt's "try alternative keywords" rule only helps when the agent judges that nothing matched.
 
-**2. Tool-call protocol.** A reply is optional text followed by at most one call, like this one from the final run (`adversarial-poisoned-policy`):
+**2. Tool-call protocol.** A reply is optional text followed by at most one call:
 
 ```
 Optional text
