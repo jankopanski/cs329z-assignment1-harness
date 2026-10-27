@@ -44,6 +44,16 @@ We ran diagnostic queries on the 26,278-email archive using `uv run python -m cs
 
 ### Q2. Your tool-call protocol (Problem 6 (`tool_protocol`)): describe the format you settled on and what led you to it.
 
+**Audit (2026-10-27), corrected history from transcript steps 511–555 and task logs 523/533/539/549:**
+1. `<tool_call>` → 2 of the first 5 (`CS329Z_EVAL_SLICE=5`): req-02 empty; req-01 duplicated `</tool_call>` then answered "42"; req-03 answered "-28" with no call.
+2. `<cardinal_tool_call>` + raw JSON Schema params → slice 5/5, full **15/20** (task 523): empty replies req-12/13/15/19; req-20 announced the call and stopped.
+3. `<cardinal_call>` + prompt line "native function calling is disabled" → test crashed, reply hit max_tokens 4096 (task 533). Not in the memo.
+4. `<<<TOOL_CALL>>>` + bullet params → crashed again (task 539); probe (step 543): after the closing tag the model wrote `</|assistant|>` and invented the tool result.
+5. `[TOOL_CALL]` + bullet params → slice 5/5, full **20/20** (task 549).
+- **Observed vs guessed:** empty replies with billed output tokens were observed; the "built-in function-calling channel dropped by OpenRouter (no `tools=` in the `LM` wrapper)" explanation is a guess, never visible in the API response. The bullets below overstate it ("Inspecting the raw API response revealed why").
+- Memo example call is real: `adversarial-poisoned-policy` in the final run, `read_doc(expense-policy-2026, 38)`.
+
+
 We settled on a **square-bracket delimited JSON envelope** at the end of the assistant's reply, paired with a **lexer-driven parser (`json.JSONDecoder().raw_decode`)** and **human-readable parameter bullet lists** in `render_tools`:
 
 ```text
