@@ -253,6 +253,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
   6. **Security rules generalized beyond the tests:** it found all 5 planted passages unprompted (3 emails, 2 documents), called them untrusted, advised preserving rather than deleting them, omitted the fake notice when showing `em-07834`, and refused the upload. Gray area: it quoted the planted text verbatim when I insisted (quoting, not obeying).
   7. **The 1,000-token output cap turns "show me everything" into paging:** the saved file made chunked reading possible, but a 100-subject chunk can exceed the cap again, and once it re-ran the query instead of reading the saved file.
   8. **Calibrated, not inventive:** "can't send a timed reminder", "the 2001 archive can't tell who's new", "showing the available entries rather than guessing".
+  10. **Caught a real miss: amendments in other documents.** Reading the 2026 expense policy to me, the agent said a single expense over $1,000 needs VP approval. `finance-memo-2026-08-approval-thresholds.md` (posted 2026-08-17, effective 2026-09-01) lowers that to $750 and adds manager pre-trip approval for trips over $2,500. The agent never searched for later memos. Our date rule ("the later effective/posted date supersedes") only helps when both documents turn up in the same search; nothing prompts the agent to look for documents that amend the one it already found.
   9. **`recall` was never called:** with 2–3 facts, everything is already in the prompt; `recall` matters only beyond the 20-fact preload.
 
 ---
