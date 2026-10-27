@@ -6,6 +6,18 @@ This file tracks draft answers and supporting evidence for the **10 questions of
 
 ### Q1. Your retriever (Problem 3 (`bm25`)): run a few queries of your own with `show bm25`. What did the ranking get wrong, and why?
 
+**Final memo example (2026-10-27): EOL vs EnronOnline.** Replaces the examples below in the memo; they are kept here as history.
+- **Why the old examples were dropped:** the desks query was weak (all 3 relevant emails were in the top 3, just ordered wrong, and we always read several results); the paraphrased queries ("how much did the movers charge", "who needs to approve the 4.2 million payment") were unrealistic, reworded until they failed; the move-cost case is a course test question (`email_qa.json` q07, hops 2); the C-suite case depended on the company docs, while Q1 is about the email archive.
+- **Evidence that EOL means EnronOnline (from the archive itself):** 23 emails say "select EnronOnLine (this is the EOL Datamanager)" (e.g. `em-00390`); `em-00018` ("EOL Average Deal Count") mentions "EOL and OTC transactions since the launch of EnronOnline"; 102 emails use both terms; no email contains "end of line/life".
+- **Counts:** 442 emails contain the token `eol`, 340 of them never contain `enrononline`.
+- **Target:** `em-17600` (Bob Hillier to Greg Whalley, forwarded): products "dropped off the WEB during the maintenance window on EOL"; September product missing its do-not-suspend flag.
+- **Result:** `"EnronOnline maintenance window"` → rank 20 (top 5: `em-05276` operations announcement matching "maintenance window"; four "EnronOnline Management Report" emails matching "enrononline" + "window"). `"EOL maintenance window"` → rank 1.
+- **Cause:** exact token matching; no synonyms or abbreviation expansion. **Harness tie-in:** BM25 always returns its top k, so the system prompt's "try alternative keywords" rule (triggered when a search "finds no match") only helps if the agent judges the results irrelevant.
+- **Reproduce:** `uv run python -m cs329z_hw1.show bm25 "EnronOnline maintenance window" --k 25 | grep -E "^ +[0-9.]+ +em-" | grep -n em-17600` (prints `20:`); `uv run python -m cs329z_hw1.show bm25 "EOL maintenance window"`.
+- **Provenance (honest):** found on 2026-10-27 while looking for a realistic, archive-only failure that is not a course test question; the email was found first and the query written after.
+
+**Earlier examples (no longer in the memo):**
+
 We ran diagnostic queries on the 26,278-email archive using `uv run python -m cs329z_hw1.show bm25` and observed four distinct failure modes of bag-of-words BM25 with `tokenize()` (`[a-z0-9]+`):
 
 1. **Outdated Information Ranked #1 via False Term Attachment (`"how many desks does Basin Analytics need"`):**
