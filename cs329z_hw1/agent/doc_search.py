@@ -263,7 +263,10 @@ def _extract_snippet_from_chunk(
                 changed = True
 
     snippet = _assemble(lo, hi)
-    actual_start = chunk.start_line if (include_heading and lo > 0) else (chunk.start_line + lo)
+    # A kept heading counts as the start only if nothing but blank lines was skipped after it.
+    # Otherwise report the real first body line, so the caller sees the gap and adds the truncation note.
+    skipped_text = include_heading and lo > 0 and any(line.strip() for line in sec_lines[1:lo])
+    actual_start = chunk.start_line if (include_heading and lo > 0 and not skipped_text) else (chunk.start_line + lo)
     actual_end = chunk.start_line + hi
     return snippet, actual_start, actual_end
 
