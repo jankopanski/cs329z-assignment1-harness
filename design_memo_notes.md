@@ -196,6 +196,9 @@ Implemented in [`cs329z_hw1/agent/interactive.py`](file:///Users/jkopanski/Stanf
 - **Guardrails come before approval (Problem 14):** for `run_terminal`, the order is validate → configured deny rules → planted-command check → approval → execute. A command a deny rule or the planted-command check blocks is never shown to the user for approval, in either mode.
 
 ### Q9. `sandbox.py`: on your machine, what does it stop a command from doing, and what could a command still do?
+
+**Evidence (2026-10-27):** `scripts/sandbox_probe.py` runs 14 probe commands through `sandbox.run_terminal` (each in a fresh temporary workspace) and prints only OK/FAILED. Results on my Mac (`jail() == "sandbox-exec"`), run by me and by the assistant with identical output: rejected by the allowlist: `rm`, `/bin/ls`, `$(...)`; blocked by the jail: web request, reading `.env` and `~/.zshrc`, listing `$HOME`, writing `/tmp`; allowed: reading `/etc/hosts` and `/tmp/cardinal`, writing and deleting in the workspace via python3, starting `/bin/ls` from python3; environment holds no API key. Spill files in `/tmp/cardinal` are written by the harness (unjailed), not by sandboxed commands, which can only read them.
+
 On our macOS machine (`sandbox.jail() == "sandbox-exec"`), `sandbox.run_terminal` applies four defense-in-depth layers, each with specific protections and residual gaps:
 
 1. **What `sandbox.py` Stops a Command From Doing:**
