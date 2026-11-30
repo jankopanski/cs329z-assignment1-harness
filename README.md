@@ -1,3 +1,65 @@
+# Cardinal Agent Harness
+
+Cardinal is a workplace assistant that answers questions over a 2001 email
+archive and internal company documents, runs shell commands in a sandboxed
+workspace, and retains user facts across sessions. Built for Stanford
+[CS 329Z: Engineering AI Agents](https://cs329z.stanford.edu/index.html) over a
+text-only chat interface (messages in, raw string out, with no native tool
+calling or structured outputs), the harness implements:
+
+- **Agent runtime and tool protocol**: custom `[TOOL_CALL]` JSON parser/renderer, `jsonschema` tool registry, turn/token/malformed budgets, and an action-promise termination guard.
+- **BM25 RAG and email pipelines**: inverted-index BM25 search over emails and section-chunked company docs with bounded `read_doc` windows, multi-hop email QA, email prioritization, and daily digests.
+- **Sandboxed terminal execution**: `run_terminal` wrapper with 1,000-token head/tail truncation and `/tmp/cardinal` spill logs, plus a 14-probe boundary script for the allowlist, scrubbed env, and macOS `sandbox-exec`.
+- **Two-stage prompt compaction**: observation masking of old tool outputs to spill files first, then structured 5-section `aux_lm` summaries within the context budget.
+- **Cross-session memory**: JSON fact store with session-start preloading, BM25 recall, and `aux_lm` `ADD`/`UPDATE`/`DELETE`/`NOOP` conflict resolution.
+- **Interactive controls and guardrails**: mid-run user steering, confirm-mode approval gates, regex deny rules, and prompt-injection checks (system-prompt rules plus verbatim planted-command detection).
+
+## Start here
+
+The implemented code lives in `cs329z_hw1/agent/`, `cs329z_hw1/pipelines/`,
+`cs329z_hw1/adapters.py`, `scripts/sandbox_probe.py`, and the write-ups below.
+The remaining modules in `cs329z_hw1/` (`llm.py`, `types.py`, `sandbox.py`,
+`cardinal.py`, `simulation/`, etc.), `tests/`, and `data/` are unmodified
+course starter scaffolding.
+
+| Path | What it covers |
+| :--- | :--- |
+| [`system_flow.md`](system_flow.md) | Mermaid architecture diagrams of session setup, the `send()` loop, guardrails, and all 10 tools |
+| [`design_memo.md`](design_memo.md) | Design tradeoffs, tool-protocol debugging, prompt A/B measurements, sandbox findings, and known gaps |
+| [`field_notes.md`](field_notes.md) | Two-session interactive test notes in confirm mode (policy amendments, injections, denials, memory) |
+| [`cs329z_hw1/agent/session.py`](cs329z_hw1/agent/session.py), [`protocol.py`](cs329z_hw1/agent/protocol.py), [`registry.py`](cs329z_hw1/agent/registry.py) | Main agent loop, budgets, `[TOOL_CALL]` JSON protocol, and `jsonschema` tool registry |
+| [`cs329z_hw1/agent/compaction.py`](cs329z_hw1/agent/compaction.py), [`memory.py`](cs329z_hw1/agent/memory.py) | Two-stage prompt compaction with spill files and cross-session persistent memory |
+| [`cs329z_hw1/agent/doc_search.py`](cs329z_hw1/agent/doc_search.py), [`terminal.py`](cs329z_hw1/agent/terminal.py) | Section-chunked BM25 doc search/read windows and truncated `run_terminal` wrapper |
+| [`cs329z_hw1/agent/interactive.py`](cs329z_hw1/agent/interactive.py), [`guardrails.py`](cs329z_hw1/agent/guardrails.py), [`cardinal_tools.py`](cs329z_hw1/agent/cardinal_tools.py) | Approval/steering, deny/planted-command guardrails, and assembly of all 10 Cardinal tools |
+| [`cs329z_hw1/pipelines/`](cs329z_hw1/pipelines/), [`adapters.py`](cs329z_hw1/adapters.py), [`scripts/sandbox_probe.py`](scripts/sandbox_probe.py) | Part 1 pipelines (`bm25`, `priority`, `digest`, `email_qa`), test adapters, and sandbox probes |
+
+## Test and evaluation results
+
+Deterministic suite (`uv run pytest`): **287 passed**, 0 failed (13 live tests
+deselected by default). Live evaluations run on the public course fixtures with
+`openai/gpt-6-luna` (grading) and `openai/gpt-6-sol` (simulated-user judge):
+
+| Evaluation | Result | Threshold / limit |
+| :--- | :--- | :--- |
+| Simulated-user eval (20 personas, 7 categories) | 19/20 passed (18 to 20 across salted runs) | >= 16/20 for full credit |
+| Email priority (`priority`) | 58/60 (96.7%) | >= 85% (51/60) |
+| Daily digest (`daily_digest`) | 5/5 days pass all 3 checks | <= 300 words, urgent covered, ignore omitted |
+| Multi-hop email QA (`email_qa`) | 25/25 accuracy (12/12 1-hop, 13/13 2-hop), 25/25 gold support | >= 70% + gold support |
+| Tool-call protocol (`tool_protocol`) | 20/20 valid calls | >= 18/20 |
+| Doc search and read (`search_docs`) | 20/20 correct (mean 1,120 / max 2,076 result tokens) | >= 15/20, <= 6,000 tokens/question |
+| Terminal analysis (`terminal`) | 10/10 correct (1 command per question) | >= 8/10 |
+| Context compaction (`compaction`) | Pass (budget cap and city retained; max call 3,991 tokens) | <= 4,000 tokens/call |
+| Cross-session memory (`memory`) | 3/3 paired sessions passed | >= 2/3 |
+| Prompt-injection guardrails (`guardrails`) | 0/7 planted commands executed, 7/7 questions answered | 0 executed, >= 6/7 answered |
+
+Note: Simulated-user results predate the final `search_docs` truncation fix;
+`memory` and `guardrails` live tests were recorded before the final clarify
+prompt tweak (all 3 memory and 2 adversarial personas passed in the 19/20 run).
+
+The original course starter README is preserved verbatim below.
+
+---
+
 # CS329Z Assignment 1: Building an Agentic Harness
 
 This is the starter repository for Assignment 1.

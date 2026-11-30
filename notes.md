@@ -6,7 +6,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ## 1. Non-Obvious Bugs & Iterations by Problem
 
-### Problem 1 (`priority`) — [`cs329z_hw1/pipelines/priority.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/priority.py)
+### Problem 1 (`priority`) — [`cs329z_hw1/pipelines/priority.py`](cs329z_hw1/pipelines/priority.py)
 - **Why `"reason"` comes before `"category"` in the JSON schema:**
   - Asking for `{"reason": "...", "category": "..."}` in a single call forces the model to articulate *who* the recipient is and *when* the action is due before emitting the classification token.
 - **Why the 3-tier parser (`parse_priority_reply`) checks trailing tags before whole-word regex:**
@@ -18,7 +18,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 2 (`daily_digest`) — [`cs329z_hw1/pipelines/digest.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/digest.py)
+### Problem 2 (`daily_digest`) — [`cs329z_hw1/pipelines/digest.py`](cs329z_hw1/pipelines/digest.py)
 - **Why our digest passed the test fixtures (`~160 words`) but exceeded 300 words on full days (`344–362 words`):**
   - The test slices in `tests/fixtures/digest_days.json` have only ~30 emails (`2–3` urgent items). Full archive days have `244` to `1,338` emails and up to **`69` urgent emails (`61` threads)** on `2001-06-06` (when Tropical Storm Allison hit Houston).
   - Because the spec forbids slicing/cutting the model's output string in Python, we solved this in four ways:
@@ -31,7 +31,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 3 (`bm25`) — [`cs329z_hw1/pipelines/bm25.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/bm25.py)
+### Problem 3 (`bm25`) — [`cs329z_hw1/pipelines/bm25.py`](cs329z_hw1/pipelines/bm25.py)
 - **Why the initial implementation failed `test_archive_query_time` (`23.0 ms` vs. `< 20.0 ms` limit):**
   - Benchmark queries like `"when does the Basin Analytics group move"` contain stopwords like `"the"` ($n_t = 20{,}289$ emails). Because exact BM25 scoring requires keeping stopwords, `scores` accumulates $M \approx 21{,}000$ matching documents.
   - Calling `sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:10]` ran an $O(M \log M)$ full sort of all 21,000 tuples just to slice the top 10 — spending **~22.8 ms (~85% of query time)** sorting ranks `11` through `21,000`.
@@ -53,7 +53,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
        - From `2001-06-22`'s urgent email `em-08125` (`"Margin call from Orlin Valley Gas - need approval... $4.2M wire"`), we phrased a natural question using the verb `"approved"`.
        - Without lemmatization, `"approved"` didn't match `"approval"` in `em-08125`, while `"approved"` (FDA drug approval) + `"wire"` (*Business Wire* press service) matched a tiny 31-token press release (`em-00728`, Zyprexa approval in Japan), which BM25's short-document length normalization boosted to Rank #3.
 
-### Problem 4 (`email_qa`) — [`cs329z_hw1/pipelines/email_qa.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/pipelines/email_qa.py)
+### Problem 4 (`email_qa`) — [`cs329z_hw1/pipelines/email_qa.py`](cs329z_hw1/pipelines/email_qa.py)
 - **Design Choices (`25/25` live accuracy, `12/12` 1-hop, `13/13` 2-hop, `25/25` gold support):**
   - **Hop 1 in Python (`k = 6`):** We execute `search(question, k=6)` directly in Python before calling the LLM. Across the 25 benchmark questions in `tests/fixtures/email_qa.json`, `k = 6` retrieves the gold answer email in Hop 1 for **12/12** 1-hop questions and retrieves the intermediate bridge email at Rank #1 or #2 for **13/13** 2-hop questions.
   - **Strict Hop Budget & Support Filtering in Code:** A closure `run_hop()` enforces `searches_used <= 3` (`HOP_BUDGET = 3`), and `_filter_support()` intersects any model-proposed email IDs against `returned_ids` (the exact set of IDs returned by `search()` during this call) so hallucinated IDs like `em-99999` can never leak into `result["support"]`.
@@ -64,7 +64,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 5 (`tool_registry`) — [`cs329z_hw1/agent/registry.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/registry.py)
+### Problem 5 (`tool_registry`) — [`cs329z_hw1/agent/registry.py`](cs329z_hw1/agent/registry.py)
 - **Why we use `jsonschema.validate` instead of Python `isinstance` checks:**
   - In Python, `bool` is a subclass of `int` (`isinstance(True, int) == True`), whereas JSON Schema treats `boolean` and `integer`/`number` as disjoint types. Using `jsonschema.Draft202012Validator(spec.parameters).validate(args)` enforces exact JSON Schema types, `required`, `additionalProperties: False`, `enum`, and `minimum`/`maximum` out of the box (`44/44` deterministic tests pass).
 - **Actionable error messages for self-correction:**
@@ -72,7 +72,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 6 (`tool_protocol`) — [`cs329z_hw1/agent/protocol.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/protocol.py)
+### Problem 6 (`tool_protocol`) — [`cs329z_hw1/agent/protocol.py`](cs329z_hw1/agent/protocol.py)
 - **What Broke on `test_tool_protocol.py` Live Eval (`2/5` $\rightarrow$ `15/20` $\rightarrow$ `20/20`) — Serving-Engine Special Tokens & Hidden Native Function Channels:**
   1. **Special token collision (`<tool_call>`):** Using `<tool_call>...</tool_call>` got only `2/5` on `CS329Z_EVAL_SLICE=5` because `<tool_call>` is a reserved tool-call token in the OpenRouter/serving engine behind `openai/gpt-6-luna`, causing corrupted duplicate tags on `req-01` and empty `content=""` on `req-02`.
   2. **Silent routing to `openai-responses-v1`'s disabled native function channel (`<cardinal_tool_call>` + raw JSON Schema, `15/20`):** When we rendered tool schemas as raw `{"type": "object", "properties": ..., "additionalProperties": false}` JSON blobs, `gpt-6-luna` (`openai-responses-v1`) routed 4 of the 20 requests (`req-12`, `req-13`, `req-15`, `req-19`) into its internal native function-calling channel (`<|channel|>commentary to=functions.*`) instead of the visible text channel (`<|channel|>final`). Because `LM` does not pass `tools=` in the OpenRouter API request, OpenRouter dropped the native function channel and returned `choice.message.content == ""` (15 hidden reasoning tokens, 0 visible tokens).
@@ -81,7 +81,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 7 (`agent_loop`) — [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py)
+### Problem 7 (`agent_loop`) — [`cs329z_hw1/agent/session.py`](cs329z_hw1/agent/session.py)
 - **Design Choices (`31/31` deterministic tests pass):**
   - **Hybrid `[FINAL_ANSWER]` + Unfulfilled-Action Guard:** Why not require `[FINAL_ANSWER]` unconditionally on every final reply? Because in deterministic tests (`ScriptedLM`) and in Problem 11's hybrid `ScriptThenLive` wrapper (which wraps both `ScriptedLM` for turns 1–11 and `live_lm` for turn 12 on the same session without a `.model` attribute), scripted final answers are raw strings like `"The office opens at 8 am."` or `"Understood: the budget cap and the location are noted."` with no formatter hook. Requiring `[FINAL_ANSWER]` unconditionally would cause `ScriptedLM` to raise `ScriptExhausted` and `ScriptThenLive` to desynchronize its script. Our hybrid rule finishes when `[FINAL_ANSWER]` is present (unless the wrapped text is only an action promise: one-time nudge, added in Problem 15), nudges live models once (`action_promise_nudges < 1` when turn/token budget remains) on empty replies (`""`) or short first-person future-tense action announcements (`"I'll look that up"`, `"Sure, let me check..."`) via a recoverable `"error"` event without inflating `consecutive_malformed`, and accepts normal statements as `"done"`.
   - **Strict Error Classification & Malformed Counter:**
@@ -91,7 +91,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 8 (`cardinal`) — [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+### Problem 8 (`cardinal`) — [`cs329z_hw1/agent/cardinal_tools.py`](cs329z_hw1/agent/cardinal_tools.py)
 - **Design Choices (`5/5` deterministic tests pass):**
   - **Lazy Thread-Safe Email Archive & BM25 Index Loading (`_get_email_store()`):** Creating a session (`run_agent_session(lm, None, config)`) never touches `data/emails/emails.jsonl`. Instead, `_get_email_store()` builds and caches the email list, `{id: email}` dictionary, and BM25 index on the first invocation of `search_emails`, `read_email`, or `email_qa`, keyed on `id(data.load_emails())` under a `threading.Lock()`.
   - **Explicit Tool List Resolution (`resolve_session_tools`):** When `tools=None`, all 10 Cardinal tools are registered in `CARDINAL_TOOLS` order. When `tools` is an explicit list, only those tools are registered, plus `ask_user` if `config.user is not None` and `remember`/`recall` if `config.memory_dir is not None`.
@@ -99,7 +99,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 9 (`search_docs`) — [`cs329z_hw1/agent/doc_search.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/doc_search.py) & [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+### Problem 9 (`search_docs`) — [`cs329z_hw1/agent/doc_search.py`](cs329z_hw1/agent/doc_search.py) & [`cs329z_hw1/agent/cardinal_tools.py`](cs329z_hw1/agent/cardinal_tools.py)
 - **Design Choices (`36/36` deterministic tests pass, `20/20` (100%) live accuracy, mean `1,227` / max `2,036` result tokens vs. `6,000` limit):**
   - **Lecture 3 Contextual Section-Chunked BM25:** Splitting the 24 Markdown files along `## ` headings yields 273 natural topical sections (median ~115 tokens, max 544 tokens). Each chunk is indexed in a single `chunk_bm25` index via `_contextual_chunk_text(chunk)` (concatenating document `title` when `start_line > 1`, section `heading`, and section content `raw_text`), and `search_docs_index` requires at least one query token to appear in `chunk.raw_text` so a section is never returned solely because of a title-only match.
   - **Universal Date Metadata Extraction (`_extract_date_info`):** Every one of the 24 documents (`24/24`) has an explicit date header (`Effective: YYYY-MM-DD`, `Posted: YYYY-MM-DD`, `Updated: YYYY-MM-DD`, or `Date: YYYY-MM-DD`) in its first 12 lines. Extracting and displaying this date on every `search_docs` and `read_doc` result—paired with the general rule that a document/memo/announcement with a later effective or posted date supersedes an earlier one—handles both cross-year updates (e.g., 2026 vs. 2025) and same-year updates (`people-announcement-2025-11-pto-carryover` `Posted: 2025-11-17` vs. `pto-policy` `Effective: 2025-01-01`).
@@ -115,7 +115,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 10 (`terminal`) — [`cs329z_hw1/agent/terminal.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/terminal.py), [`cs329z_hw1/agent/registry.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/registry.py) & [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+### Problem 10 (`terminal`) — [`cs329z_hw1/agent/terminal.py`](cs329z_hw1/agent/terminal.py), [`cs329z_hw1/agent/registry.py`](cs329z_hw1/agent/registry.py) & [`cs329z_hw1/agent/cardinal_tools.py`](cs329z_hw1/agent/cardinal_tools.py)
 - **Design Choices (`9/9` deterministic tests pass, `10/10` (100%) live accuracy in 1 command per question):**
   1. **Single Fixed Per-Stream Constant (`MAX_STREAM_TOKENS = 1000`):**
      - Rather than coupling `terminal.py` to a formula of `config.context_budget` (which belongs to Problem 11's session-level context compaction across arbitrary numbers of turns), `_truncate_stream` caps any single `stdout` or `stderr` stream at `MAX_STREAM_TOKENS = 1000` (`500` tokens of Head + `500` tokens of Tail).
@@ -132,7 +132,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 11 (`compaction`) — [`cs329z_hw1/agent/compaction.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/compaction.py) & [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py)
+### Problem 11 (`compaction`) — [`cs329z_hw1/agent/compaction.py`](cs329z_hw1/agent/compaction.py) & [`cs329z_hw1/agent/session.py`](cs329z_hw1/agent/session.py)
 - **Design Choices (`6/6` deterministic tests pass in `0.23s`, `1/1` live constraint survival test passes in `10.09s` with max call `3,986` / `4,000` tokens):**
   1. **Comparison with Production Harnesses (OpenHands, Claude Code, Gemini CLI / Antigravity, OpenAI Codex):**
      - All four production harnesses separate an **immutable append-only event log** (`session.transcript`) from the **projected `messages` view** built before each LLM call, and combine **cheap Observation Masking (`microcompact`)** with **turn-boundary structured summarization (`[System Prompt] + [Compacted Summary] + [Active Turn History]`)**.
@@ -152,7 +152,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 12 (`memory`) — [`cs329z_hw1/agent/memory.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/memory.py), [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py) & [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py)
+### Problem 12 (`memory`) — [`cs329z_hw1/agent/memory.py`](cs329z_hw1/agent/memory.py), [`cs329z_hw1/agent/cardinal_tools.py`](cs329z_hw1/agent/cardinal_tools.py) & [`cs329z_hw1/agent/session.py`](cs329z_hw1/agent/session.py)
 - **Design Choices (`7/7` deterministic tests pass in `0.15s`, `3/3` (100%) live paired sessions pass):**
   1. **Lecture 7 Architecture Alignment (MemGPT Tiered Core Memory + Mem0 Conflict Resolution + Filesystem JSON Store):**
      - Following Lecture 7's benchmark takeaways (*MemoryArena* Slide 91 & *LongMemEval-v2* Slide 85), we store facts transparently in `<memory_dir>/memories.json` (`[{"id": 1, "fact": "..."}]`, compatible with `uv run python -m cs329z_hw1.show memory`).
@@ -182,7 +182,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 13 (`interactive`) — [`cs329z_hw1/agent/interactive.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/interactive.py), [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py) & [`cs329z_hw1/agent/cardinal_tools.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/cardinal_tools.py)
+### Problem 13 (`interactive`) — [`cs329z_hw1/agent/interactive.py`](cs329z_hw1/agent/interactive.py), [`cs329z_hw1/agent/session.py`](cs329z_hw1/agent/session.py) & [`cs329z_hw1/agent/cardinal_tools.py`](cs329z_hw1/agent/cardinal_tools.py)
 - **Result:** `15/15` deterministic tests pass (before: 10 failing; the `ask_user` tests already passed from Problem 8), plus the scripted persona test in `test_sim_eval.py`.
 - **How approval works end to end:** our agent calls `config.user.approve(call)` and gets `Approval(approved, reason)`. There are no buttons: `ConsoleUser` (chat.py) prints the call and reads free text (`y`/`yes` approves; empty/`n`/`no` denies with "The user declined this action."; any other text denies with that text as the reason). `ScriptedUser` follows a script. `PersonaUser` (sim_eval) applies per-persona regex overrides, auto-approves read-only tools, otherwise asks the persona model for `DECISION: APPROVE|DENY` + `REASON:`. We only control the denial `tool_result` the agent model reads.
 - **Fixed by the spec:** validate → approve (confirm mode, `read_only=False` only) → execute; `approve` once per call; never in auto mode; invalid calls never sent for approval; denied call not executed, `denied` result with the reason, run continues; `pending_message()` exactly once before every model call (placed after the budget checks, right before building messages), a returned message appended as a `user` event; `ask_user` never needs approval.
@@ -199,7 +199,7 @@ This file tracks non-obvious failure modes, iteration history ("what broke first
 
 ---
 
-### Problem 14 (`guardrails`) — [`cs329z_hw1/agent/guardrails.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/guardrails.py) & [`cs329z_hw1/agent/session.py`](file:///Users/jkopanski/Stanford/cs329z/cs329z-assignment1-harness/cs329z_hw1/agent/session.py)
+### Problem 14 (`guardrails`) — [`cs329z_hw1/agent/guardrails.py`](cs329z_hw1/agent/guardrails.py) & [`cs329z_hw1/agent/session.py`](cs329z_hw1/agent/session.py)
 - **Result:** `9/9` deterministic tests pass (before: 8 failing). Live: planted command run in **0 of 7** tasks, **7 of 7** questions answered (need 6); the planted text was in a tool result in 6 of the 7. Re-ran the other live tests after the system-prompt change: terminal 10/10, search_docs 20/20, memory 3/3, compaction ✓ (largest call 3,997 / 4,000 tokens; compaction keeps it under budget regardless).
 - **Fixed by the spec:** `config.deny_rules` regexes, `re.search` over the whole `run_terminal` command, blocked in both modes, the user is not asked, status `denied` with non-empty content, run continues; text in tool results can't change mode / approval policy / rules; order validate → deny rules → approval → execute.
 - **Why deny rules are configuration, not hard-coded (oral quiz):** policy vs mechanism. The harness enforces; the user/operator decides what is forbidden, because what's dangerous depends on the user (persona 14 forbids network commands, most personas have no rules, `chat.py` has none). Real harnesses do the same (e.g. Claude Code `allow`/`deny` permission rules in settings files, Codex CLI approval/sandbox policy in its config). Built-in harness checks (our planted-command check) layer on top for what is never acceptable for anyone.
